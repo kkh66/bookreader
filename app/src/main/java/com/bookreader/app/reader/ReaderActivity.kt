@@ -275,16 +275,18 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
         }
         // The page stops above the status line; the menus still overlay both
         val footerHeight = (FOOTER_HEIGHT.value * resources.displayMetrics.density).roundToInt()
+        // Blank strip between the page and the status bar above / the status line below, so text never touches either
+        val pageGap = (PAGE_GAP.value * resources.displayMetrics.density).roundToInt()
         val content = FrameLayout(this).apply {
             // The page color fills the whole screen, including the strips under the status bar / cutout and the navigation bar,
             // which would otherwise show the theme's gray window background
             setBackgroundColor(pageBackground(dark))
-            addView(pageTurns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight })
+            addView(pageTurns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight + pageGap })
             addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, footerHeight, Gravity.BOTTOM))
             addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(bottomControls, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             // On top so the menu is never hidden under the reader's bars
-            addView(marks, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight })
+            addView(marks, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight + pageGap })
         }
         hideStatusBar = viewModel.hideStatusBar.value
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -293,7 +295,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val statusTop = maxOf(bars.top, cutout.top)
             // The status bar's height stays reserved even while it is hidden, so the text never sits under it when the menu opens
-            val top = statusTop
+            val top = statusTop + pageGap
             // Only the page layers are pushed down; the header is not, so its background always extends under the status bar (edge-to-edge on Android 15+)
             view.setPadding(maxOf(bars.left, cutout.left), 0, maxOf(bars.right, cutout.right), maxOf(bars.bottom, cutout.bottom))
             for (page in listOf(pageTurns, marks)) {
@@ -412,6 +414,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                         val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
                         val chapterPages by viewModel.chapterPages.collectAsStateWithLifecycle()
                         val currentChapter by viewModel.currentChapter.collectAsStateWithLifecycle()
+                        val illustrations by viewModel.illustrations.collectAsStateWithLifecycle()
                         ReaderNavigation(
                             chapters = viewModel.chapters,
                             chapterPages = chapterPages,
@@ -424,8 +427,24 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                             highlights = book?.highlights?.takeIf { viewModel.format == BookFormat.EPUB },
                             onOpenHighlight = { goTo(it.locator, getString(R.string.note_jump_failed)) },
                             onRemoveHighlight = { viewModel.removeHighlight(it.id) },
+                            illustrations = illustrations.orEmpty(),
+                            illustrationThumbnail = viewModel::illustrationThumbnail,
+                            onOpenIllustration = viewModel::openGallery,
                             onDismiss = viewModel::closePanel,
                         )
+                        // Over the drawer; jumping closes both
+                        val gallery by viewModel.galleryIndex.collectAsStateWithLifecycle()
+                        val shown = illustrations.orEmpty()
+                        gallery?.takeIf { it in shown.indices }?.let { start ->
+                            val screen = resources.displayMetrics
+                            IllustrationGallery(
+                                illustrations = shown,
+                                start = start,
+                                load = { viewModel.loadIllustration(it, screen.widthPixels, screen.heightPixels) },
+                                onJump = ::openIllustration,
+                                onDismiss = viewModel::closeGallery,
+                            )
+                        }
                     }
                     ReaderPanel.Settings -> {
                         val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -648,6 +667,16 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
         val opened = viewModel.chapterLinks.getOrNull(index)?.let { (link, _) -> navigator.go(link) } == true
         if (!opened) showMessage(getString(R.string.chapter_jump_failed))
         return opened
+    }
+
+    /** Goes to the part of the book [illustration] is in, closing the gallery and the drawer */
+    private fun openIllustration(illustration: Illustration) {
+        if (navigator.go(illustration.chapter)) {
+            viewModel.closeGallery()
+            viewModel.closePanel()
+        } else {
+            showMessage(getString(R.string.illustration_jump_failed))
+        }
     }
 
     /** The progress slider was released at [progression] of the whole book */

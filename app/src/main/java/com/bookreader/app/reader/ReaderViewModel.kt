@@ -2,6 +2,7 @@ package com.bookreader.app.reader
 
 import android.content.Context
 import android.graphics.RectF
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
@@ -162,6 +163,41 @@ class ReaderViewModel(
     private val _viewingImage = MutableStateFlow<ImageBitmap?>(null)
     val viewingImage = _viewingImage.asStateFlow()
 
+    /** The book's illustrations, found the first time the contents drawer asks; empty outside EPUB, null while looking */
+    internal val illustrations: StateFlow<List<Illustration>?> = flow {
+        val publication = session?.publication?.takeIf { format == BookFormat.EPUB }
+        emit(publication?.let { withContext(Dispatchers.IO) { findIllustrations(it, chapterLinks) } }.orEmpty())
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    /** Index of the illustration shown full screen from the drawer */
+    private val _galleryIndex = MutableStateFlow<Int?>(null)
+    internal val galleryIndex = _galleryIndex.asStateFlow()
+
+    private val thumbnails = LruCache<String, ImageBitmap>(THUMBNAIL_CACHE)
+
+    fun openGallery(index: Int) {
+        _galleryIndex.value = index
+    }
+
+    fun closeGallery() {
+        _galleryIndex.value = null
+    }
+
+    /** A small version of [illustration] for the drawer's grid, kept for when the grid scrolls back */
+    internal suspend fun illustrationThumbnail(illustration: Illustration): ImageBitmap? {
+        val key = illustration.href.toString()
+        thumbnails[key]?.let { return it }
+        return loadIllustration(illustration, THUMBNAIL_SIZE, THUMBNAIL_SIZE)?.also { thumbnails.put(key, it) }
+    }
+
+    /** [illustration] decoded at about [width] × [height] */
+    internal suspend fun loadIllustration(illustration: Illustration, width: Int, height: Int): ImageBitmap? {
+        val publication = session?.publication ?: return null
+        return withContext(Dispatchers.IO) {
+            publication.read(illustration.href)?.let { decodeScaledBitmap(it, width, height) }?.asImageBitmap()
+        }
+    }
+
     fun setReadingStyle(style: ReadingStyle) = settings.setReadingStyle(style)
 
     fun setVolumeKeyPaging(on: Boolean) = settings.volumeKeyPaging.set(on)
@@ -212,6 +248,7 @@ class ReaderViewModel(
 
     fun closePanel() {
         _panel.value = null
+        _galleryIndex.value = null
     }
 
     /** The page's text selection, reported while the reader drags its handles; a tapped highlight's menu stays put */
@@ -479,3 +516,7 @@ private fun markedText(target: MarkTarget, highlights: List<Highlight>?): String
     currentHighlight(target, highlights)?.text ?: (target as? MarkTarget.Selection)?.locator?.text?.highlight.orEmpty()
 
 private fun Locator.bookmarkKey() = bookmarkId(href.toString(), locations.position, locations.progression)
+
+/** Thumbnails of the illustrations grid kept in memory, and their decode size in px */
+private const val THUMBNAIL_CACHE = 60
+private const val THUMBNAIL_SIZE = 300

@@ -79,6 +79,10 @@
     <string name="contents">Contents</string>
     <string name="bookmark_count">Bookmarks (%1$s)</string>
     <string name="note_count">Notes (%1$s)</string>
+    <string name="illustration_count">Illustrations (%1$s)</string>
+    <string name="illustration_position">%1$d / %2$d</string>
+    <string name="jump_here">Go here</string>
+    <string name="illustration_jump_failed">Could not go to this illustration</string>
     <string name="no_contents">This book has no table of contents</string>
     <string name="no_notes">No notes yet. Touch and hold text to highlight or add a note</string>
     <string name="no_bookmarks">No bookmarks yet. Tap the bookmark button below to add one</string>

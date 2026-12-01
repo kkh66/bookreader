@@ -48,6 +48,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,11 @@ import com.bookreader.app.ui.shelf.ShelfFormat
 import com.bookreader.app.ui.theme.AppIcons
 import kotlinx.coroutines.flow.first
 
+private const val TAB_CONTENTS = 0
+private const val TAB_BOOKMARKS = 1
+private const val TAB_NOTES = 2
+private const val TAB_ILLUSTRATIONS = 3
+
 /** A contents entry as the drawer lists it */
 internal data class ChapterItem(val title: String, val depth: Int)
 
@@ -74,6 +80,7 @@ internal data class BookmarkItem(val bookmark: Bookmark, val page: Int?)
 /**
  * Contents and bookmarks: a drawer sliding in from the left, about 60% of the screen wide, with the dimmed text visible on the right; tapping the text closes it
  * Hosted in a separate dialog because the reading area is Readium's View, outside the Compose layout
+ * [illustrations] is empty while they are being found and when there are none; the tab shows once there are some
  * [highlights] is null for a PDF or comic, which have no notes since their text can't be selected
  * The open callbacks return whether the jump worked; the drawer closes when it did
  */
@@ -89,10 +96,22 @@ internal fun ReaderNavigation(
     highlights: List<Highlight>?,
     onOpenHighlight: (Highlight) -> Boolean,
     onRemoveHighlight: (Highlight) -> Unit,
+    illustrations: List<Illustration>,
+    illustrationThumbnail: suspend (Illustration) -> ImageBitmap?,
+    onOpenIllustration: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(TAB_CONTENTS) }
+    // Notes only in an EPUB, illustrations only when the book has some
+    val tabs = listOfNotNull(
+        Triple(TAB_CONTENTS, AppIcons.List, context.getString(R.string.contents)),
+        Triple(TAB_BOOKMARKS, AppIcons.Bookmark, context.getString(R.string.bookmark_count, bookmarks.size)),
+        highlights?.let { Triple(TAB_NOTES, AppIcons.Note, context.getString(R.string.note_count, it.size)) },
+        illustrations.takeIf { it.isNotEmpty() }?.let { Triple(TAB_ILLUSTRATIONS, AppIcons.Image, context.getString(R.string.illustration_count, it.size)) },
+    )
+    // The saved tab may not be offered (illustrations still being found); the contents show meanwhile
+    val shownTab = selectedTab.takeIf { tab -> tabs.any { it.first == tab } } ?: TAB_CONTENTS
     val chapterList = rememberLazyListState()
     val bookmarkList = rememberLazyListState()
     val highlightList = rememberLazyListState()
@@ -134,24 +153,20 @@ internal fun ReaderNavigation(
                         color = MaterialTheme.colorScheme.background,
                     ) {
                         Column(Modifier.systemBarsPadding()) {
-                            PrimaryTabRow(selectedTabIndex = selectedTab, containerColor = MaterialTheme.colorScheme.background) {
-                                listOfNotNull(
-                                    AppIcons.List to context.getString(R.string.contents),
-                                    AppIcons.Bookmark to context.getString(R.string.bookmark_count, bookmarks.size),
-                                    highlights?.let { AppIcons.Note to context.getString(R.string.note_count, it.size) },
-                                ).forEachIndexed { index, (icon, label) ->
+                            PrimaryTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == shownTab }, containerColor = MaterialTheme.colorScheme.background) {
+                                tabs.forEach { (tab, icon, label) ->
                                     Tab(
-                                        selected = selectedTab == index,
-                                        onClick = { selectedTab = index },
+                                        selected = shownTab == tab,
+                                        onClick = { selectedTab = tab },
                                         icon = { Icon(icon, label) },
                                         selectedContentColor = MaterialTheme.colorScheme.primary,
                                         unselectedContentColor = secondary,
                                     )
                                 }
                             }
-                            if (selectedTab == 0 && chapters.isEmpty()) {
+                            if (shownTab == TAB_CONTENTS && chapters.isEmpty()) {
                                 Text(context.getString(R.string.no_contents), Modifier.padding(Space.L), color = secondary)
-                            } else if (selectedTab == 0) {
+                            } else if (shownTab == TAB_CONTENTS) {
                                 LazyColumn(Modifier.weight(1f), state = chapterList) {
                                     itemsIndexed(chapters) { index, chapter ->
                                         val selected = index == currentChapter
@@ -180,7 +195,9 @@ internal fun ReaderNavigation(
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     }
                                 }
-                            } else if (selectedTab == 2 && highlights != null) {
+                            } else if (shownTab == TAB_ILLUSTRATIONS && illustrations.isNotEmpty()) {
+                                IllustrationGrid(illustrations, illustrationThumbnail, onOpenIllustration, Modifier.weight(1f))
+                            } else if (shownTab == TAB_NOTES && highlights != null) {
                                 if (highlights.isEmpty()) {
                                     Text(context.getString(R.string.no_notes), Modifier.padding(Space.L), color = secondary)
                                 } else {

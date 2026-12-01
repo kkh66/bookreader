@@ -47,6 +47,9 @@ import org.readium.r2.shared.publication.Locator
 /** Height of the status line under the page; the page area is shortened by this much so text never sits under it */
 internal val FOOTER_HEIGHT = 26.dp
 
+/** Space kept clear above and below the page, between the text and the status bar / status line */
+internal val PAGE_GAP = 12.dp
+
 /**
  * Thin status line under the page: battery, time and date on the left; chapter progress and book page on the right
  * The battery shows its level in bars and color (see [batteryColor]) and a bolt while plugged in

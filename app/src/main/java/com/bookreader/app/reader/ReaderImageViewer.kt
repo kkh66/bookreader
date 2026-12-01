@@ -6,8 +6,13 @@ import android.webkit.JavascriptInterface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
@@ -82,7 +88,14 @@ private const val MAX_SCALE = 5f
  */
 @Composable
 internal fun ImageViewer(image: ImageBitmap, onDismiss: () -> Unit) {
-    val context = LocalContext.current
+    FullScreenDialog(onDismiss) {
+        ZoomableImage(image, onTap = onDismiss, modifier = Modifier.fillMaxSize())
+    }
+}
+
+/** A dialog covering the whole screen on black, cutout included, with the system bars hidden (a swipe from the edge shows them briefly) */
+@Composable
+internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -90,7 +103,6 @@ internal fun ImageViewer(image: ImageBitmap, onDismiss: () -> Unit) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         LaunchedEffect(window) {
             window ?: return@LaunchedEffect
-            // Covers the camera cutout too, with the system bars hidden (a swipe from the edge shows them briefly)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -101,51 +113,68 @@ internal fun ImageViewer(image: ImageBitmap, onDismiss: () -> Unit) {
                 hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        val dismiss by rememberUpdatedState(onDismiss)
-        var scale by remember { mutableFloatStateOf(1f) }
-        // Translation of the image from its centered position, in px
-        var offset by remember { mutableStateOf(Offset.Zero) }
+        Box(Modifier.fillMaxSize().background(Color.Black)) { content() }
+    }
+}
 
-        // The zoomed image can't be dragged past its own edges, and stays centered along a side that fits on screen
-        fun clamped(translation: Offset, atScale: Float, bounds: IntSize): Offset {
-            val fit = min(bounds.width / image.width.toFloat(), bounds.height / image.height.toFloat())
-            val maxX = max(0f, (image.width * fit * atScale - bounds.width) / 2)
-            val maxY = max(0f, (image.height * fit * atScale - bounds.height) / 2)
-            return Offset(translation.x.coerceIn(-maxX, maxX), translation.y.coerceIn(-maxY, maxY))
-        }
+/**
+ * An image fitted to its box: pinch or double-tap to zoom, drag to pan while zoomed, tap for [onTap].
+ * A one-finger drag at normal size is left alone, so a pager around it can swipe to the next image
+ */
+@Composable
+internal fun ZoomableImage(image: ImageBitmap, onTap: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val tap by rememberUpdatedState(onTap)
+    var scale by remember { mutableFloatStateOf(1f) }
+    // Translation of the image from its centered position, in px
+    var offset by remember { mutableStateOf(Offset.Zero) }
 
-        // Changes the scale while keeping the image point under [focus] where it is, then moves it by [pan]
-        fun zoom(to: Float, focus: Offset, pan: Offset, bounds: IntSize) {
-            val fromCenter = focus - Offset(bounds.width / 2f, bounds.height / 2f)
-            offset = clamped(fromCenter - (fromCenter - offset) * (to / scale) + pan, to, bounds)
-            scale = to
-        }
+    // The zoomed image can't be dragged past its own edges, and stays centered along a side that fits on screen
+    fun clamped(translation: Offset, atScale: Float, bounds: IntSize): Offset {
+        val fit = min(bounds.width / image.width.toFloat(), bounds.height / image.height.toFloat())
+        val maxX = max(0f, (image.width * fit * atScale - bounds.width) / 2)
+        val maxY = max(0f, (image.height * fit * atScale - bounds.height) / 2)
+        return Offset(translation.x.coerceIn(-maxX, maxX), translation.y.coerceIn(-maxY, maxY))
+    }
 
-        Box(
-            Modifier.fillMaxSize()
-                .background(Color.Black)
-                .pointerInput(image) {
-                    detectTapGestures(
-                        onTap = { dismiss() },
-                        onDoubleTap = { tap -> zoom(if (scale > 1f) 1f else DOUBLE_TAP_SCALE, tap, Offset.Zero, size) },
-                    )
+    // Changes the scale while keeping the image point under [focus] where it is, then moves it by [pan]
+    fun zoom(to: Float, focus: Offset, pan: Offset, bounds: IntSize) {
+        val fromCenter = focus - Offset(bounds.width / 2f, bounds.height / 2f)
+        offset = clamped(fromCenter - (fromCenter - offset) * (to / scale) + pan, to, bounds)
+        scale = to
+    }
+
+    Box(
+        modifier
+            .pointerInput(image) {
+                detectTapGestures(
+                    onTap = { tap() },
+                    onDoubleTap = { at -> zoom(if (scale > 1f) 1f else DOUBLE_TAP_SCALE, at, Offset.Zero, size) },
+                )
+            }
+            .pointerInput(image) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        // Pinching, or dragging a zoomed image; a plain swipe is left to the pager
+                        if (event.changes.count { it.pressed } > 1 || scale > 1f) {
+                            zoom((scale * event.calculateZoom()).coerceIn(1f, MAX_SCALE), event.calculateCentroid(), event.calculatePan(), size)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
-                .pointerInput(image) {
-                    detectTransformGestures { centroid, pan, zoomBy, _ ->
-                        zoom((scale * zoomBy).coerceIn(1f, MAX_SCALE), centroid, pan, size)
-                    }
-                },
-        ) {
-            Image(
-                image,
-                contentDescription = context.getString(R.string.illustration),
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
-                },
-            )
-        }
+            },
+    ) {
+        Image(
+            image,
+            contentDescription = context.getString(R.string.illustration),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offset.x
+                translationY = offset.y
+            },
+        )
     }
 }

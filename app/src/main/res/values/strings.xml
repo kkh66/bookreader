@@ -79,6 +79,10 @@
     <string name="contents">目录</string>
     <string name="bookmark_count">书签（%1$s）</string>
     <string name="note_count">笔记（%1$s）</string>
+    <string name="illustration_count">插图（%1$s）</string>
+    <string name="illustration_position">%1$d / %2$d</string>
+    <string name="jump_here">跳到这里</string>
+    <string name="illustration_jump_failed">无法跳转到这张插图</string>
     <string name="no_contents">这本书没有目录</string>
     <string name="no_notes">还没有笔记，长按正文选中文字后可以高亮或写笔记</string>
     <string name="no_bookmarks">还没有书签，点击底部的书签按钮添加</string>
