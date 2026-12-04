@@ -1,5 +1,6 @@
 package com.bookreader.app.reader
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.bookreader.app.R
 import com.bookreader.app.data.BookFormat
 import com.bookreader.app.data.PageAnimation
@@ -118,6 +121,7 @@ internal fun ReaderSheet(title: String, onDismiss: () -> Unit, modifier: Modifie
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
+        ReaderDialogBars()
         Box(
             Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter,
@@ -139,6 +143,31 @@ internal fun ReaderSheet(title: String, onDismiss: () -> Unit, modifier: Modifie
                 }
                 content()
             }
+        }
+    }
+}
+
+/**
+ * Called inside a reader dialog: the dialog window would otherwise draw the theme's status / navigation bar colors and the system's
+ * contrast scrim at the screen edges, on a window the brightness veil doesn't cover, so they'd glow over a dimmed page.
+ * Its bars go transparent like the reader's, keeping the reader's bar icon colors
+ */
+@Composable
+internal fun ReaderDialogBars() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    SideEffect {
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
     }
 }

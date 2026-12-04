@@ -497,7 +497,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                     total = total,
                     chapterProgress = viewModel.format == BookFormat.EPUB,
                     background = Color(pageBackground(night)),
-                    contentColor = Color(if (night) DARK_TEXT else LIGHT_TEXT).copy(alpha = 0.55f),
+                    contentColor = Color(if (night) DARK_TEXT else LIGHT_TEXT).copy(alpha = 0.8f),
                 )
             }
         }

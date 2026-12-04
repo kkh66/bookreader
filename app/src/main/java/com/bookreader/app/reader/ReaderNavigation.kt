@@ -135,6 +135,7 @@ internal fun ReaderNavigation(
         // The dialog's built-in full-screen dimming doesn't follow the drawer animation, so it's turned off in favor of our own scrim
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
+        ReaderDialogBars()
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // About 60% of the screen, leaving the text visible on the right; at most 420dp on tablets
