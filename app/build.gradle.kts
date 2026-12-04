@@ -18,8 +18,8 @@ android {
         applicationId = "com.bookreader.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 29
-        versionName = "0.4.9"
+        versionCode = 30
+        versionName = "0.4.10"
     }
 
     signingConfigs {
