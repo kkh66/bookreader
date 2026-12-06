@@ -211,15 +211,15 @@ internal fun MarkMenu(
                     Modifier.padding(horizontal = Space.XS, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MenuAction(context.getString(R.string.copy), onCopy)
+                    MenuAction(context.getString(R.string.copy), onClick = onCopy)
                     if (current == null) {
-                        MenuAction(context.getString(R.string.highlight), onHighlight, accent = true)
-                        MenuAction(context.getString(R.string.annotate), onNote)
+                        MenuAction(context.getString(R.string.highlight), accent = true, onClick = onHighlight)
+                        MenuAction(context.getString(R.string.annotate), onClick = onNote)
                     } else {
-                        MenuAction(context.getString(R.string.notes), onNote)
-                        MenuAction(context.getString(R.string.delete), onDelete)
+                        MenuAction(context.getString(R.string.notes), onClick = onNote)
+                        MenuAction(context.getString(R.string.delete), onClick = onDelete)
                     }
-                    MenuAction(context.getString(R.string.dictionary), onDictionary)
+                    MenuAction(context.getString(R.string.dictionary), onClick = onDictionary)
                     Box {
                         var more by remember { mutableStateOf(false) }
                         MenuAction(context.getString(R.string.more)) { more = true }
@@ -294,7 +294,7 @@ private fun ColorDot(@ColorInt value: Int, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun MenuAction(text: String, onClick: () -> Unit, accent: Boolean = false) {
+private fun MenuAction(text: String, accent: Boolean = false, onClick: () -> Unit) {
     Text(
         text,
         fontSize = 14.sp,
