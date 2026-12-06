@@ -4,12 +4,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +23,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +67,6 @@ import com.bookreader.app.R
 import com.bookreader.app.data.Book
 import com.bookreader.app.data.BookFormat
 import com.bookreader.app.data.opds.OpdsParser
-import com.bookreader.app.reader.ReaderActivity
 import com.bookreader.app.ui.components.BookCover
 import com.bookreader.app.ui.components.COVER_RATIO
 import com.bookreader.app.ui.components.CircleIconButton
@@ -87,6 +91,7 @@ fun ShelfScreen(
     val grid by viewModel.grid.collectAsStateWithLifecycle()
     val openingId by viewModel.openingId.collectAsStateWithLifecycle()
     var searching by rememberSaveable { mutableStateOf(false) }
+    var addMenu by remember { mutableStateOf(false) }
     /** Books waiting for delete confirmation: one from a long-press, several from group batch management */
     var pendingDelete by remember { mutableStateOf<List<Book>?>(null) }
     val drag = remember { ShelfDragState() }
@@ -119,9 +124,6 @@ fun ShelfScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.openReader.collect { context.startActivity(ReaderActivity.intent(context, it)) }
-    }
-    LaunchedEffect(Unit) {
         viewModel.pickFile.collect { pendingFile = it }
     }
     LaunchedEffect(state.message) {
@@ -149,6 +151,21 @@ fun ShelfScreen(
                         horizontalPadding = 0.dp,
                     )
                 } else PageHeader(context.getString(R.string.shelf), horizontalPadding = 0.dp) {
+                    Box {
+                        CircleIconButton(AppIcons.Add, context.getString(R.string.import_books)) { addMenu = true }
+                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(context.getString(R.string.import_local_book)) },
+                                leadingIcon = { Icon(AppIcons.Import, null) },
+                                onClick = { addMenu = false; onImportBook() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(context.getString(R.string.add_library)) },
+                                leadingIcon = { Icon(AppIcons.Library, null) },
+                                onClick = { addMenu = false; onAddLibrary() },
+                            )
+                        }
+                    }
                     CircleIconButton(AppIcons.Search, context.getString(R.string.search)) { searching = true }
                 }
             }
@@ -159,8 +176,6 @@ fun ShelfScreen(
             if (current != null && !searching) {
                 fullLine {
                     Column(Modifier.padding(top = Space.L)) {
-                        Text(context.getString(R.string.continue_reading), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Gap(Space.S)
                         ContinueCard(current, loading = openingId == current.book.id) { viewModel.open(current.book) }
                     }
                 }
@@ -170,7 +185,33 @@ fun ShelfScreen(
                 fullLine { EmptyShelf(onAddLibrary = onAddLibrary, onImport = onImportBook) }
             } else {
                 fullLine {
-                    AllBooksHeader(state.count, grid, viewModel::setGrid)
+                    AllBooksHeader(
+                        count = state.count,
+                        sort = state.sort,
+                        grid = grid,
+                        onSortChange = viewModel::setSort,
+                        onGridChange = viewModel::setGrid,
+                    )
+                }
+                if (!searching) {
+                    fullLine {
+                        ShelfFilterRow(
+                            selected = state.filter,
+                            total = state.total,
+                            showVisual = state.hasVisualBooks || state.filter == ShelfFilter.Visual,
+                            onSelect = viewModel::setFilter,
+                        )
+                    }
+                }
+                if (state.entries.isEmpty()) {
+                    fullLine {
+                        Text(
+                            context.getString(R.string.no_matching_books),
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = Space.XL),
+                        )
+                    }
                 }
                 items(state.entries, key = { it.key }) { entry ->
                     val key = entry.key
@@ -313,48 +354,155 @@ private fun PasswordNotice(onDismiss: () -> Unit) {
     }
 }
 
-/** Continue reading: a compact one-row card, clickable as a whole */
+/** Hero "Reading now" card: larger spine-styled cover, chapter context, progress bar, remaining estimate, and pill CTA */
 @Composable
 private fun ContinueCard(item: ShelfItem, loading: Boolean, onContinue: () -> Unit) {
     val context = LocalContext.current
     val book = item.book
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    SurfaceCard(onClick = onContinue) {
-        Row(Modifier.padding(Space.M), verticalAlignment = Alignment.CenterVertically) {
-            BookCover(book.title, book.author, item.coverPath, Modifier.width(44.dp).aspectRatio(COVER_RATIO), loading, item.badge)
-            Column(Modifier.weight(1f).padding(horizontal = Space.M)) {
-                Text(book.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val colors = MaterialTheme.colorScheme
+    val secondary = colors.onSurfaceVariant
+    val remaining = ShelfFormat.remainingMinutes(item.readSeconds, book.progress)
+    val remainingText = when {
+        remaining == null -> null
+        remaining < 60 -> context.getString(R.string.time_remaining_minutes, remaining)
+        else -> context.getString(
+            R.string.time_remaining_hours,
+            String.format(java.util.Locale.US, "%.1f", remaining / 60.0).trimEnd('0').trimEnd('.'),
+        )
+    }
+    SurfaceCard(
+        Modifier.border(1.dp, colors.outlineVariant, RoundedCornerShape(24.dp)),
+        onClick = onContinue,
+    ) {
+        Row(Modifier.padding(Space.L), verticalAlignment = Alignment.CenterVertically) {
+            BookCover(
+                book.title,
+                book.author,
+                item.coverPath,
+                Modifier.width(64.dp).aspectRatio(COVER_RATIO),
+                loading = loading,
+                badge = item.badge,
+                formatTag = book.format.label.takeIf { book.format != BookFormat.EPUB },
+            )
+            Column(Modifier.weight(1f).padding(start = Space.L)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        context.getString(R.string.reading_now),
+                        fontSize = 12.sp,
+                        color = secondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        percent(book.progress),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                    )
+                }
                 Gap(Space.XS)
-                Text(
-                    listOfNotNull(book.author.ifBlank { null }, book.chapter).joinToString(" · "),
-                    fontSize = 13.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                Text(book.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subtitle = listOfNotNull(book.author.ifBlank { null }, book.chapter).joinToString(" · ")
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, fontSize = 13.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Gap(Space.S)
+                ProgressLine(book.progress.toFloat(), Modifier.fillMaxWidth())
                 Gap(Space.S)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProgressLine(book.progress.toFloat(), Modifier.weight(1f))
-                    Text(percent(book.progress), fontSize = 12.sp, color = secondary, modifier = Modifier.padding(start = Space.S))
+                    Text(
+                        remainingText ?: "",
+                        fontSize = 12.sp,
+                        color = secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        Modifier.clip(CircleShape).background(colors.primary).padding(horizontal = Space.M, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            context.getString(R.string.continue_short),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onPrimary,
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(AppIcons.ChevronRight, null, Modifier.size(15.dp), tint = colors.onPrimary)
+                    }
                 }
-            }
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.ArrowForward, context.getString(R.string.continue_reading), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
     }
 }
 
 @Composable
-private fun AllBooksHeader(count: Int, grid: Boolean, onGridChange: (Boolean) -> Unit) {
+private fun AllBooksHeader(
+    count: Int,
+    sort: ShelfSort,
+    grid: Boolean,
+    onSortChange: (ShelfSort) -> Unit,
+    onGridChange: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
-    Row(Modifier.padding(top = Space.XL, bottom = Space.M), verticalAlignment = Alignment.CenterVertically) {
+    var sortMenu by remember { mutableStateOf(false) }
+    Row(Modifier.padding(top = Space.XL, bottom = Space.S), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(context.getString(R.string.all_books), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(context.getString(R.string.book_count, count), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(context.getString(R.string.book_count, count), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            ModeIcon(AppIcons.Sort, context.getString(R.string.sort_books), selected = sort != ShelfSort.Recent) { sortMenu = true }
+            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                ShelfSort.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(context.getString(option.label)) },
+                        trailingIcon = { if (option == sort) Icon(AppIcons.Check, context.getString(R.string.enabled)) },
+                        onClick = { sortMenu = false; onSortChange(option) },
+                    )
+                }
+            }
         }
         ModeIcon(AppIcons.Grid, context.getString(R.string.grid), selected = grid) { onGridChange(true) }
         ModeIcon(AppIcons.List, context.getString(R.string.list), selected = !grid) { onGridChange(false) }
+    }
+}
+
+@Composable
+private fun ShelfFilterRow(
+    selected: ShelfFilter,
+    total: Int,
+    showVisual: Boolean,
+    onSelect: (ShelfFilter) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val filters = listOfNotNull(
+        ShelfFilter.All,
+        ShelfFilter.Reading,
+        ShelfFilter.Unread,
+        ShelfFilter.Visual.takeIf { showVisual },
+    )
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = Space.M),
+        horizontalArrangement = Arrangement.spacedBy(Space.S),
+    ) {
+        filters.forEach { option ->
+            val active = option == selected
+            val label = if (option == ShelfFilter.All) "${context.getString(option.label)} $total" else context.getString(option.label)
+            Text(
+                label,
+                fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active) colors.background else colors.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (active) colors.onBackground else colors.surfaceVariant)
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = Space.M, vertical = 6.dp),
+            )
+        }
     }
 }
 
@@ -369,24 +517,31 @@ private fun ModeIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 
 @Composable
 private fun GridBook(item: ShelfItem, highlighted: Boolean, loading: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
     val book = item.book
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.padding(bottom = Space.XL).then(modifier)) {
         BookCover(
             book.title, book.author, item.coverPath,
             Modifier.dropHighlight(highlighted).fillMaxWidth().aspectRatio(COVER_RATIO),
-            loading,
-            item.badge,
+            loading = loading,
+            badge = item.badge,
+            formatTag = book.format.label.takeIf { book.format != BookFormat.EPUB },
         )
-        Gap(Space.M)
-        Text(book.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            book.author, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Gap(Space.M)
-        ProgressLine(book.progress.toFloat(), Modifier.fillMaxWidth())
         Gap(Space.S)
-        Text(readLabel(book), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(book.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (book.author.isNotBlank()) {
+            Text(book.author, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary)
+        }
+        Gap(Space.S)
+        if (book.lastReadAt == 0L) {
+            Text(context.getString(R.string.unread), fontSize = 11.sp, color = secondary)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProgressLine(book.progress.toFloat(), Modifier.weight(1f))
+                Text(percent(book.progress), fontSize = 11.sp, color = secondary, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
     }
 }
 
@@ -401,8 +556,9 @@ private fun ListBook(item: ShelfItem, highlighted: Boolean, loading: Boolean, mo
         BookCover(
             book.title, book.author, item.coverPath,
             Modifier.dropHighlight(highlighted).width(64.dp).aspectRatio(COVER_RATIO),
-            loading,
-            item.badge,
+            loading = loading,
+            badge = item.badge,
+            formatTag = book.format.label.takeIf { book.format != BookFormat.EPUB },
         )
         Column(Modifier.weight(1f).padding(start = Space.L)) {
             Row {

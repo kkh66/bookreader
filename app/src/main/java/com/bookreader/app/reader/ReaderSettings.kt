@@ -2,35 +2,34 @@ package com.bookreader.app.reader
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +50,7 @@ import com.bookreader.app.ui.components.ReadingDirectionControls
 import com.bookreader.app.ui.components.ReadingStyleControls
 import com.bookreader.app.ui.components.Space
 
-/** Reading settings as the panel shows them: the text style, this book's page turn direction and the behavior settings */
+/** Reading settings as the panels show them: text style, this book's page turn direction and behavior toggles */
 internal data class ReaderSettingsState(
     val style: ReadingStyle = ReadingStyle(),
     val rightToLeft: Boolean = false,
@@ -62,46 +61,33 @@ internal data class ReaderSettingsState(
 )
 
 /**
- * Reading settings as a bottom panel over the page ([ReaderSheet]), so text style changes can be seen as they apply
- * [fonts] are the imported fonts registered when the book opened; a PDF or comic has no text style, only its page turn direction
+ * Streamlined typography / page-direction sheet ([ReaderSheet]): wraps compactly so the reading page stays mostly visible
+ * while adjusting font, A-/A+ size, spacing rhythm, or collapsible fine-tuning sliders
  */
 @Composable
-internal fun ReaderSettingsDialog(
+internal fun ReaderTypographyDialog(
     format: BookFormat,
     settings: ReaderSettingsState,
     fonts: List<UserFont>,
+    palette: PaperPalette,
     onStyleChange: (ReadingStyle) -> Unit,
     onRightToLeftChange: (Boolean) -> Unit,
-    onPageAnimationChange: (PageAnimation) -> Unit,
-    onVolumeKeyPagingChange: (Boolean) -> Unit,
-    onHideStatusBarChange: (Boolean) -> Unit,
-    onOpenLastOnLaunchChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    ReaderSheet(context.getString(R.string.reader_settings), onDismiss, Modifier.fillMaxHeight(0.6f)) {
-        // Two tabs: text style (adjusted with the page visible) or page turn direction, and reading behavior switches
-        TabRow(
-            selectedTabIndex = tab,
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.primary,
-        ) {
-            listOf(if (format == BookFormat.EPUB) context.getString(R.string.text_settings) else context.getString(R.string.page_turn), context.getString(R.string.behavior)).forEachIndexed { index, label ->
-                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label, fontSize = 15.sp) })
-            }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.XL)) {
-            Gap(Space.S)
-            if (tab == 0 && format == BookFormat.EPUB) {
-                ReadingStyleControls(settings.style, fonts, onChange = onStyleChange)
-            } else if (tab == 0) {
-                ReadingDirectionControls(settings.rightToLeft, onChange = onRightToLeftChange)
-            } else {
-                ReadingBehaviorControls(
-                    settings.pageAnimation, settings.volumeKeyPaging, settings.hideStatusBar, settings.openLastOnLaunch,
-                    onPageAnimationChange, onVolumeKeyPagingChange, onHideStatusBarChange, onOpenLastOnLaunchChange,
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.56f).dp
+    val title = if (format == BookFormat.EPUB) context.getString(R.string.typography) else context.getString(R.string.page_turn)
+    ReaderSheet(title, onDismiss, palette = palette, modifier = Modifier.heightIn(max = maxHeight)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.XL)) {
+            if (format == BookFormat.EPUB) {
+                ReadingStyleControls(
+                    style = settings.style,
+                    fonts = fonts,
+                    onChange = onStyleChange,
+                    collapsibleFineTuning = true,
                 )
+            } else {
+                ReadingDirectionControls(settings.rightToLeft, onChange = onRightToLeftChange)
             }
             Gap(Space.L)
         }
@@ -109,36 +95,78 @@ internal fun ReaderSettingsDialog(
 }
 
 /**
- * Bottom panel over the page, without dimming, so changes can be seen on the page as they apply:
- * a title with 完成 above [content]; a tap outside the panel closes it. [modifier] sizes the panel
+ * Reader behavior settings sheet ([ReaderSheet]): page turn animation, volume keys, status bar and launch behavior
  */
 @Composable
-internal fun ReaderSheet(title: String, onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun ReaderSettingsDialog(
+    settings: ReaderSettingsState,
+    palette: PaperPalette,
+    onPageAnimationChange: (PageAnimation) -> Unit,
+    onVolumeKeyPagingChange: (Boolean) -> Unit,
+    onHideStatusBarChange: (Boolean) -> Unit,
+    onOpenLastOnLaunchChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
+    ReaderSheet(context.getString(R.string.reader_settings), onDismiss, palette = palette, modifier = Modifier.heightIn(max = maxHeight)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.XL)) {
+            ReadingBehaviorControls(
+                settings.pageAnimation, settings.volumeKeyPaging, settings.hideStatusBar, settings.openLastOnLaunch,
+                onPageAnimationChange, onVolumeKeyPagingChange, onHideStatusBarChange, onOpenLastOnLaunchChange,
+            )
+            Gap(Space.L)
+        }
+    }
+}
+
+/**
+ * Bottom panel over the page, without dimming, so changes can be seen on the page as they apply:
+ * drag handle pill + title with 完成 above [content]; a tap outside the panel closes it
+ */
+@Composable
+internal fun ReaderSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    palette: PaperPalette? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val surfaceColor = palette?.chromeBackground ?: MaterialTheme.colorScheme.surfaceVariant
+    val borderColor = palette?.chromeBorder ?: MaterialTheme.colorScheme.outlineVariant
+    val titleColor = palette?.let { Color(it.pageText) } ?: MaterialTheme.colorScheme.onSurface
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
-        ReaderDialogBars()
+        ReaderDialogBars(dark = palette?.isDark)
         Box(
             Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
                 Modifier.widthIn(max = 560.dp).fillMaxWidth().then(modifier)
-                    // A shade off the page color so the panel's edge shows against the text
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .clip(sheetShape)
+                    .background(surfaceColor)
+                    .border(1.dp, borderColor, sheetShape)
                     // The panel takes its own taps so they don't close it
                     .clickable(interactionSource = null, indication = null) {}
                     .navigationBarsPadding(),
             ) {
+                Box(
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = Space.S)
+                        .size(width = 36.dp, height = 4.dp).clip(CircleShape)
+                        .background(titleColor.copy(alpha = 0.2f)),
+                )
                 Row(
-                    Modifier.fillMaxWidth().padding(start = Space.XL, end = Space.S, top = Space.S),
+                    Modifier.fillMaxWidth().padding(start = Space.XL, end = Space.S, top = Space.XS),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text(context.getString(R.string.done)) }
                 }
                 content()
@@ -153,9 +181,9 @@ internal fun ReaderSheet(title: String, onDismiss: () -> Unit, modifier: Modifie
  * Its bars go transparent like the reader's, keeping the reader's bar icon colors
  */
 @Composable
-internal fun ReaderDialogBars() {
+internal fun ReaderDialogBars(dark: Boolean? = null) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = dark ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
     SideEffect {
         @Suppress("DEPRECATION")
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -166,8 +194,8 @@ internal fun ReaderDialogBars() {
             window.isNavigationBarContrastEnforced = false
         }
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
         }
     }
 }

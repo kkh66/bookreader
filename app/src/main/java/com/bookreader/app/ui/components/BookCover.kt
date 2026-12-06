@@ -13,6 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -64,6 +67,7 @@ fun BookCover(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     badge: ImageVector? = null,
+    formatTag: String? = null,
 ) {
     // State is keyed on the path, so recycled list items don't keep the previous book's cover
     val bitmap = remember(coverPath) { mutableStateOf(coverPath?.let { coverCache.get(it) }) }
@@ -74,7 +78,7 @@ fun BookCover(
             }
         }
     }
-    CoverFrame(title, author, bitmap.value, modifier, loading, badge)
+    CoverFrame(title, author, bitmap.value, modifier, loading, badge, formatTag)
 }
 
 /**
@@ -95,7 +99,7 @@ fun RemoteCover(
     CoverFrame(title, author, image.value, modifier)
 }
 
-/** Cover frame: rounded corners + spine shadow on the left; uses the generated cover when there is no image */
+/** Cover frame: subtle shadow, 1dp paper edge so light covers never fade into the background, and a spine crease on the left */
 @Composable
 fun CoverFrame(
     title: String,
@@ -104,18 +108,48 @@ fun CoverFrame(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     badge: ImageVector? = null,
+    formatTag: String? = null,
 ) {
-    Box(modifier.clip(RoundedCornerShape(6.dp))) {
+    val coverShape = RoundedCornerShape(7.dp)
+    val edge = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f)
+    Box(
+        modifier
+            .shadow(elevation = 3.dp, shape = coverShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.2f))
+            .clip(coverShape),
+    ) {
         if (image != null) {
             Image(image, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
             GeneratedCover(title, author)
         }
-        // Spine shadow on the left
+        // Bookbinding spine crease with a subtle highlight along the fold
         Box(
-            Modifier.fillMaxHeight().width(6.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.28f), Color.Transparent))),
+            Modifier.fillMaxHeight().width(8.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.30f),
+                        0.45f to Color.White.copy(alpha = 0.12f),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
         )
+        // Hairline edge keeps white/pale covers clearly separated from the shelf background
+        Box(Modifier.matchParentSize().border(1.dp, edge, coverShape))
+        if (formatTag != null) {
+            Text(
+                formatTag,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
         if (badge != null) {
             BoxWithConstraints(Modifier.matchParentSize()) {
                 // Scaled to the cover, so list and grid covers both carry it

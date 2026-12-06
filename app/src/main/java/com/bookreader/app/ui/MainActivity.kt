@@ -59,6 +59,7 @@ import com.bookreader.app.container
 import com.bookreader.app.data.SettingsRepository
 import com.bookreader.app.data.ThemeMode
 import com.bookreader.app.data.opds.OpdsParser
+import com.bookreader.app.reader.ReaderActivity
 import com.bookreader.app.ui.components.Space
 import com.bookreader.app.ui.discover.DiscoverScreen
 import com.bookreader.app.ui.library.LibraryEditScreen
@@ -146,6 +147,11 @@ private fun AppRoot() {
     var libraryRevision by rememberSaveable { mutableStateOf(0) }
     var readingStyle by rememberSaveable { mutableStateOf(false) }
     val shelfViewModel: ShelfViewModel = viewModel(factory = ShelfViewModel.Factory)
+    val context = LocalContext.current
+    // Collected here so books opened from either the Shelf or Stats tab launch the reader
+    LaunchedEffect(Unit) {
+        shelfViewModel.openReader.collect { context.startActivity(ReaderActivity.intent(context, it)) }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             shelfViewModel.importBook(it)
@@ -193,7 +199,7 @@ private fun AppRoot() {
                             onEditLibrary = { editLibrary = it },
                             onImportBook = importBook,
                         )
-                        Tab.Stats -> StatsScreen()
+                        Tab.Stats -> StatsScreen(onOpenBook = shelfViewModel::open)
                         Tab.Me -> MeScreen(
                             onAddLibrary = { editLibrary = "" },
                             onEditLibrary = { editLibrary = it },
@@ -229,8 +235,8 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { tab ->
                 val active = tab == selected
-                val color = if (active) MaterialTheme.colorScheme.onBackground
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                val color = if (active) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                 Column(
                     // No press ripple: tapping only changes the selected tab's color and weight
                     Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = null, indication = null) { onSelect(tab) },

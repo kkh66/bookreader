@@ -13,6 +13,15 @@ enum class ThemeMode(val label: Int) {
     Dark(R.string.theme_dark),
 }
 
+/** Independent paper presets for the reader; light and dark papers can also follow the app theme */
+enum class ReaderPaper(val label: Int, val isDark: Boolean) {
+    White(R.string.paper_white, isDark = false),
+    Warm(R.string.paper_warm, isDark = false),
+    Sage(R.string.paper_sage, isDark = false),
+    Charcoal(R.string.paper_charcoal, isDark = true),
+    Oled(R.string.paper_oled, isDark = true),
+}
+
 /** How a page turn looks; the reader falls back to [Slide] where an effect can't play (see PageTurnLayout) */
 enum class PageAnimation(val label: Int) {
     Curl(R.string.animation_curl),
@@ -122,6 +131,20 @@ class SettingsRepository(context: Context) {
     /** The reader follows the system brightness; off once the menu's brightness slider is dragged */
     val readerBrightnessSystem = Toggle("reader_brightness_system", default = true)
 
+    /** Selected reading paper theme; paired with [readerPaperFollowTheme] for automatic light/dark switching */
+    private val _readerPaper = MutableStateFlow(
+        ReaderPaper.entries.firstOrNull { it.name == prefs.getString(KEY_READER_PAPER, null) } ?: ReaderPaper.Warm
+    )
+    val readerPaper: StateFlow<ReaderPaper> = _readerPaper.asStateFlow()
+
+    fun setReaderPaper(paper: ReaderPaper) {
+        prefs.edit().putString(KEY_READER_PAPER, paper.name).apply()
+        _readerPaper.value = paper
+    }
+
+    /** When on, light app mode uses light paper and dark app mode uses dark paper; overridden if the user picks the opposite polarity */
+    val readerPaperFollowTheme = Toggle(KEY_READER_PAPER_FOLLOW_THEME, default = true)
+
     /** Position of the reader menu's brightness slider, 0..1; see [com.bookreader.app.reader.backlightFor] */
     private val _readerBrightness = MutableStateFlow(prefs.getFloat(KEY_READER_BRIGHTNESS, 0.6f))
     val readerBrightness: StateFlow<Float> = _readerBrightness.asStateFlow()
@@ -184,6 +207,8 @@ class SettingsRepository(context: Context) {
         const val KEY_HIGHLIGHT_COLOR = "highlight_color"
         const val KEY_PAGE_ANIMATION = "page_animation"
         const val KEY_READER_BRIGHTNESS = "reader_brightness"
+        const val KEY_READER_PAPER = "reader_paper"
+        const val KEY_READER_PAPER_FOLLOW_THEME = "reader_paper_follow_theme"
         const val KEY_PASSWORD_NOTICE = "restore_password_notice"
         val LEGACY_KEYS = setOf(KEY_URL, KEY_USERNAME, KEY_PASSWORD)
     }

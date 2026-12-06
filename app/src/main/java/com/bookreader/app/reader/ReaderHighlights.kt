@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.ColorInt
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -156,7 +157,8 @@ internal sealed interface MarkTarget {
 }
 
 /**
- * Popup next to the selection or highlight: kinds, colors, then actions
+ * Compact 2-row floating popup next to the selection or highlight:
+ * Row 1 combines color dots + line style toggles; Row 2 holds text actions
  * [current] is the highlight being edited, or null for a fresh selection (then [lastKind] / [lastColor] are preselected)
  */
 @Composable
@@ -182,30 +184,36 @@ internal fun MarkMenu(
     // Above the selection when there's room, otherwise below; kept inside the screen horizontally
     Layout(content = {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 8.dp,
             modifier = Modifier.widthIn(max = 360.dp),
         ) {
-            Column(Modifier.padding(vertical = Space.S)) {
-                Row(Modifier.padding(horizontal = Space.S), horizontalArrangement = Arrangement.spacedBy(Space.XS)) {
-                    HighlightKind.entries.forEach { option ->
-                        KindButton(option, selected = option == kind, tint = highlightColor(color)) { onStyle(option, color) }
-                    }
-                }
+            Column(Modifier.padding(vertical = Space.XS)) {
                 Row(
                     Modifier.padding(horizontal = Space.M, vertical = Space.S),
-                    horizontalArrangement = Arrangement.spacedBy(Space.M),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.S),
                 ) {
                     HIGHLIGHT_COLORS.forEachIndexed { index, value ->
                         ColorDot(value, selected = index == color) { onStyle(kind, index) }
                     }
+                    Box(Modifier.width(1.dp).height(18.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        HighlightKind.entries.forEach { option ->
+                            KindButton(option, selected = option == kind, tint = highlightColor(color)) { onStyle(option, color) }
+                        }
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.padding(horizontal = Space.XS)) {
+                Row(
+                    Modifier.padding(horizontal = Space.XS, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     MenuAction(context.getString(R.string.copy), onCopy)
                     if (current == null) {
-                        MenuAction(context.getString(R.string.highlight), onHighlight)
+                        MenuAction(context.getString(R.string.highlight), onHighlight, accent = true)
                         MenuAction(context.getString(R.string.annotate), onNote)
                     } else {
                         MenuAction(context.getString(R.string.notes), onNote)
@@ -239,38 +247,38 @@ internal fun MarkMenu(
     }
 }
 
-/** A "T" drawn with the kind's decoration, like the selection menus of other readers */
+/** A compact "T" drawn with the kind's decoration */
 @Composable
 private fun KindButton(kind: HighlightKind, selected: Boolean, tint: Int, onClick: () -> Unit) {
     val color = Color(tint)
     val ink = MaterialTheme.colorScheme.onSurface
     Box(
-        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(8.dp))
+        Modifier.size(width = 32.dp, height = 30.dp).clip(RoundedCornerShape(8.dp))
             .background(if (selected) MaterialTheme.colorScheme.background else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(26.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
             Canvas(Modifier.matchParentSize()) {
-                val stroke = 2.dp.toPx()
+                val stroke = 1.8.dp.toPx()
                 when (kind) {
                     HighlightKind.Highlight -> drawRect(color.copy(alpha = 0.45f))
                     HighlightKind.Underline -> drawLine(color, Offset(0f, size.height - stroke), Offset(size.width, size.height - stroke), stroke)
                     HighlightKind.Strikethrough -> drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), stroke)
                     HighlightKind.Wavy -> {
                         val wave = Path()
-                        val y = size.height - stroke * 1.5f
+                        val y = size.height - stroke * 1.4f
                         val step = size.width / 4
                         wave.moveTo(0f, y)
                         repeat(4) { i ->
                             val start = i * step
-                            wave.quadraticTo(start + step / 2, y + (if (i % 2 == 0) -stroke * 2 else stroke * 2), start + step, y)
+                            wave.quadraticTo(start + step / 2, y + (if (i % 2 == 0) -stroke * 1.8f else stroke * 1.8f), start + step, y)
                         }
                         drawPath(wave, color, style = Stroke(width = stroke * 0.75f))
                     }
                 }
             }
-            Text("T", fontSize = 20.sp, fontFamily = FontFamily.Serif, color = ink)
+            Text("T", fontSize = 15.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, color = ink)
         }
     }
 }
@@ -278,7 +286,7 @@ private fun KindButton(kind: HighlightKind, selected: Boolean, tint: Int, onClic
 @Composable
 private fun ColorDot(@ColorInt value: Int, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(width = 44.dp, height = 22.dp).clip(CircleShape)
+        Modifier.size(22.dp).clip(CircleShape)
             .background(Color(value))
             .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
             .clickable(onClick = onClick),
@@ -286,12 +294,14 @@ private fun ColorDot(@ColorInt value: Int, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun MenuAction(text: String, onClick: () -> Unit) {
+private fun MenuAction(text: String, onClick: () -> Unit, accent: Boolean = false) {
     Text(
         text,
-        fontSize = 15.sp,
+        fontSize = 14.sp,
+        fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
-            .padding(horizontal = Space.M, vertical = Space.S),
+            .padding(horizontal = 10.dp, vertical = Space.S),
     )
 }
 

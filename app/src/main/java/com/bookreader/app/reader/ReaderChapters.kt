@@ -1,6 +1,7 @@
 package com.bookreader.app.reader
 
 import android.net.Uri
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +56,22 @@ internal suspend fun chapterPages(publication: Publication, chapters: List<Pair<
         val resource = publication.readingOrder.indexOfFirst { it.url().isEquivalent(href) }
         positions.getOrNull(resource)?.firstOrNull()?.locations?.position
     }
+}
+
+/** Chapter title around [progression] (0..1) of the book, resolved from precomputed chapter start pages */
+internal fun chapterTitleAt(
+    chapters: List<ChapterItem>,
+    chapterPages: List<Int?>,
+    totalPages: Int,
+    progression: Float,
+): String? {
+    if (chapters.isEmpty() || totalPages <= 0) return null
+    val page = (progression.coerceIn(0f, 1f) * totalPages).roundToInt().coerceIn(1, totalPages)
+    val index = chapters.indices.lastOrNull { i ->
+        val start = chapterPages.getOrNull(i)
+        start != null && start <= page
+    } ?: chapterPages.indexOfFirst { it != null }.takeIf { it >= 0 } ?: return null
+    return chapters[index].title
 }
 
 @OptIn(ExperimentalReadiumApi::class)

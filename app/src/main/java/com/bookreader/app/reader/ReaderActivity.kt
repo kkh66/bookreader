@@ -21,7 +21,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -29,46 +28,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,11 +54,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bookreader.app.R
 import com.bookreader.app.data.BookFormat
-import com.bookreader.app.data.ReadingStyle
+import com.bookreader.app.data.ReaderPaper
 import com.bookreader.app.data.ThemeMode
-import com.bookreader.app.ui.components.Space
-import com.bookreader.app.ui.shelf.ShelfFormat
-import com.bookreader.app.ui.theme.AppIcons
 import com.bookreader.app.ui.theme.BookReaderTheme
 import com.bookreader.app.ui.theme.isDark
 import com.github.barteksc.pdfviewer.PDFView
@@ -96,22 +71,18 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
 import org.readium.adapter.pdfium.navigator.PdfiumNavigatorFragment
-import org.readium.adapter.pdfium.navigator.PdfiumPreferences
 import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.OverflowableNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
-import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.pdf.PdfNavigatorFactory
 import org.readium.r2.navigator.pdf.PdfNavigatorFragment
-import org.readium.r2.navigator.preferences.Color as ReadiumColor
 import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.navigator.preferences.ReadingProgression
-import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.navigator.util.DirectionalNavigationAdapter
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
@@ -129,16 +100,25 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
 
     private val viewModel: ReaderViewModel by viewModels { ReaderViewModel.factory(bookId) }
     private val bookId by lazy { intent.getStringExtra(EXTRA_BOOK_ID).orEmpty() }
-    private var controlsVisible = true
 
     /** Where the last touch went down (screen pixels): Readium doesn't say where a tapped footnote link is, so the bubble aims here */
     private var lastTouch = Offset.Zero
 
-    /** Footnote popped up over the page */
+    /**
+     * Footnote popped up over the page. Kept here rather than in the ViewModel: it's aimed at a screen position,
+     * and the page reports its location again after a rotation, which closes it anyway
+     */
     private var footnote by mutableStateOf<Footnote?>(null)
 
-    /** Hide the status bar while reading (a setting), show it again with the menu */
-    private var hideStatusBar = false
+    // Views built in [buildLayout]
+    private lateinit var content: FrameLayout
+    private lateinit var controls: ComposeView
+    private lateinit var bottomControls: ComposeView
+    private lateinit var footer: ComposeView
+    private lateinit var marks: ComposeView
+
+    /** Black veil over the window for brightness below the lowest backlight */
+    private lateinit var veil: ColorDrawable
 
     /** With the status bar hidden the text reaches the top edge, so the menu's top bar must leave room for the status bar itself (px) */
     private val headerInset = mutableIntStateOf(0)
@@ -206,16 +186,42 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
             finish()
             return
         }
-        // Must be set before super.onCreate; fragment restoration needs it
         // Page colors and text style are passed up front so the first page never flashes in the wrong style
-        val dark = isDark(viewModel.themeMode.value)
+        val paper = effectivePaper(viewModel.themeMode.value, viewModel.readerPaper.value, viewModel.readerPaperFollowTheme.value)
+        // Must be set before super.onCreate; fragment restoration needs it
+        supportFragmentManager.fragmentFactory = navigatorFactory(session, paper)
+        super.onCreate(savedInstanceState)
+        title = session.book.title
+        enableEdgeToEdge()
+        // A recreated page has lost its text selection, so a menu still open for one goes too
+        if (savedInstanceState != null) viewModel.onSelectionEnded()
+
+        buildLayout(paper)
+        if (savedInstanceState == null) {
+            val navigatorClass = when (session.format) {
+                BookFormat.EPUB -> EpubNavigatorFragment::class.java
+                BookFormat.PDF -> PdfNavigatorFragment::class.java
+                BookFormat.CBZ -> ComicNavigatorFragment::class.java
+            }
+            supportFragmentManager.commitNow {
+                add(R.id.reader_container, navigatorClass, Bundle(), NAVIGATOR_TAG)
+            }
+        }
+        listenToPage()
+        setMarksContent()
+        setBarsContent(session)
+        collectState(session)
+    }
+
+    /** The navigator fragment for the book's format, opening where the book was left */
+    private fun navigatorFactory(session: ReaderRepository.Session, paper: ReaderPaper): FragmentFactory {
         // A PDF or comic recreated with the activity starts from its last saved page rather than where the book was opened
         val lastLocator = viewModel.book.value?.locator?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
             ?: session.initialLocator
-        supportFragmentManager.fragmentFactory = when (session.format) {
+        return when (session.format) {
             BookFormat.EPUB -> EpubNavigatorFactory(session.publication).createFragmentFactory(
                 initialLocator = session.initialLocator,
-                initialPreferences = readerPreferences(dark, viewModel.readingStyle.value),
+                initialPreferences = readerPreferences(paper, viewModel.readingStyle.value),
                 listener = this,
                 paginationListener = object : EpubNavigatorFragment.PaginationListener {
                     override fun onPageLoaded() {
@@ -240,47 +246,35 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
             )
             BookFormat.CBZ -> ComicNavigatorFragment.createFactory(session.publication, lastLocator, rightToLeft)
         }
-        super.onCreate(savedInstanceState)
-        title = session.book.title
-        enableEdgeToEdge()
-        // A recreated page has lost its text selection, so a menu still open for one goes too
-        if (savedInstanceState != null) viewModel.onSelectionEnded()
+    }
 
-        controlsVisible = savedInstanceState?.getBoolean(STATE_CONTROLS_VISIBLE, true) ?: true
-        val controls = ComposeView(this).apply {
-            id = R.id.reader_controls
-            visibility = if (controlsVisible) View.VISIBLE else View.GONE
+    /** The page, its status line and the menus over it, with the brightness veil over everything */
+    private fun buildLayout(paper: ReaderPaper) {
+        fun composeView(viewId: Int) = ComposeView(this).apply {
+            id = viewId
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
-        val bottomControls = ComposeView(this).apply {
-            id = R.id.reader_bottom_controls
-            visibility = if (controlsVisible) View.VISIBLE else View.GONE
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        }
+        // Visibility animated inside Compose so hiding collapses the WRAP_CONTENT views cleanly
+        controls = composeView(R.id.reader_controls)
+        bottomControls = composeView(R.id.reader_bottom_controls)
+        footer = composeView(R.id.reader_footer)
+        // Selection / highlight menu; touches pass through to the page wherever nothing is shown
+        marks = composeView(R.id.reader_marks)
         val readerContainer = FragmentContainerView(this).apply { id = R.id.reader_container }
         val pageTurns = PageTurnLayout(this, window).apply {
             addView(readerContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             animation = viewModel.pageAnimation.value
-            pageColor = pageBackground(dark)
+            pageColor = pageBackground(paper)
         }
         this.pageTurns = pageTurns
-        val footer = ComposeView(this).apply {
-            id = R.id.reader_footer
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        }
-        // Selection / highlight menu; touches pass through to the page wherever nothing is shown
-        val marks = ComposeView(this).apply {
-            id = R.id.reader_marks
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        }
         // The page stops above the status line; the menus still overlay both
         val footerHeight = (FOOTER_HEIGHT.value * resources.displayMetrics.density).roundToInt()
         // Blank strip between the page and the status bar above / the status line below, so text never touches either
         val pageGap = (PAGE_GAP.value * resources.displayMetrics.density).roundToInt()
-        val content = FrameLayout(this).apply {
+        content = FrameLayout(this).apply {
             // The page color fills the whole screen, including the strips under the status bar / cutout and the navigation bar,
             // which would otherwise show the theme's gray window background
-            setBackgroundColor(pageBackground(dark))
+            setBackgroundColor(pageBackground(paper))
             addView(pageTurns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight + pageGap })
             addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, footerHeight, Gravity.BOTTOM))
             addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
@@ -288,7 +282,6 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
             // On top so the menu is never hidden under the reader's bars
             addView(marks, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = footerHeight + pageGap })
         }
-        hideStatusBar = viewModel.hideStatusBar.value
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             // System bar insets are taken as when visible, so showing/hiding the status bar doesn't resize the text area, re-layout or jump pages
             val bars = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
@@ -309,29 +302,22 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
             WindowInsetsCompat.CONSUMED
         }
         // Black veil for brightness below the lowest backlight; on the outer layout so it also covers the strips under the system bars
-        val veil = ColorDrawable(BLACK).apply { alpha = 0 }
+        veil = ColorDrawable(BLACK).apply { alpha = 0 }
         setContentView(
             FrameLayout(this).apply {
                 addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 foreground = veil
             },
         )
+    }
 
-        if (savedInstanceState == null) {
-            val navigatorClass = when (session.format) {
-                BookFormat.EPUB -> EpubNavigatorFragment::class.java
-                BookFormat.PDF -> PdfNavigatorFragment::class.java
-                BookFormat.CBZ -> ComicNavigatorFragment::class.java
-            }
-            supportFragmentManager.commitNow {
-                add(R.id.reader_container, navigatorClass, Bundle(), NAVIGATOR_TAG)
-            }
-        }
-        val navigator = supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG) as OverflowableNavigator
-        val epub = navigator as? EpubNavigatorFragment
+    /** Page turns, taps, keys and highlight taps on the navigator */
+    private fun listenToPage() {
+        val pageTurns = checkNotNull(pageTurns)
+        val navigator = navigator
         pageTurns.rightToLeft = { navigator.overflow.value.readingProgression == ReadingProgression.RTL }
         // A screenshot of the page would carry the menu along
-        pageTurns.effectsEnabled = { !controlsVisible }
+        pageTurns.effectsEnabled = { !viewModel.controlsVisible.value }
         pageTurns.dragTurnsEnabled = {
             !selecting && viewModel.markMenu.value == null && pdfView()?.isZooming != true && comicNavigator?.zoomed != true
         }
@@ -353,10 +339,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                     pageTurns.turn(forward = right != pageTurns.rightToLeft())
                     return true
                 }
-                controlsVisible = !controlsVisible
-                controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-                bottomControls.visibility = controls.visibility
-                updateStatusBar()
+                viewModel.toggleControls()
                 return true
             }
         })
@@ -370,8 +353,11 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                 selectionWatch?.cancel()
                 return true
             }
-        }.also { epub?.addDecorationListener(HIGHLIGHT_GROUP, it) }
-        // The menu and every panel or dialog over the page, from the ViewModel's state
+        }.also { epubNavigator?.addDecorationListener(HIGHLIGHT_GROUP, it) }
+    }
+
+    /** The menu and every panel or dialog over the page, from the ViewModel's state */
+    private fun setMarksContent() {
         marks.setContent {
             val menu by viewModel.markMenu.collectAsStateWithLifecycle()
             val last by viewModel.lastHighlight.collectAsStateWithLifecycle()
@@ -411,11 +397,16 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                 when (panel) {
                     ReaderPanel.Contents -> {
                         val book by viewModel.book.collectAsStateWithLifecycle()
+                        val locator by viewModel.locator.collectAsStateWithLifecycle()
                         val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
                         val chapterPages by viewModel.chapterPages.collectAsStateWithLifecycle()
                         val currentChapter by viewModel.currentChapter.collectAsStateWithLifecycle()
                         val illustrations by viewModel.illustrations.collectAsStateWithLifecycle()
                         ReaderNavigation(
+                            bookTitle = book?.title ?: session.book.title,
+                            bookAuthor = book?.author ?: session.book.author,
+                            coverPath = viewModel.coverPath,
+                            progress = (locator?.locations?.totalProgression ?: book?.progress ?: 0.0).toFloat(),
                             chapters = viewModel.chapters,
                             chapterPages = chapterPages,
                             currentChapter = currentChapter,
@@ -446,14 +437,25 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                             )
                         }
                     }
-                    ReaderPanel.Settings -> {
+                    ReaderPanel.Typography -> {
                         val settings by viewModel.settingsState.collectAsStateWithLifecycle()
-                        ReaderSettingsDialog(
+                        val paper = currentReaderPaper()
+                        ReaderTypographyDialog(
                             format = viewModel.format,
                             settings = settings,
                             fonts = viewModel.fonts,
+                            palette = paperPalette(paper),
                             onStyleChange = viewModel::setReadingStyle,
                             onRightToLeftChange = viewModel::setRightToLeft,
+                            onDismiss = viewModel::closePanel,
+                        )
+                    }
+                    ReaderPanel.Settings -> {
+                        val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+                        val paper = currentReaderPaper()
+                        ReaderSettingsDialog(
+                            settings = settings,
+                            palette = paperPalette(paper),
                             onPageAnimationChange = viewModel::setPageAnimation,
                             onVolumeKeyPagingChange = viewModel::setVolumeKeyPaging,
                             onHideStatusBarChange = viewModel::setHideStatusBar,
@@ -464,11 +466,19 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                     ReaderPanel.Brightness -> {
                         val brightness by viewModel.brightness.collectAsStateWithLifecycle()
                         val brightnessSystem by viewModel.brightnessSystem.collectAsStateWithLifecycle()
+                        val mode by viewModel.themeMode.collectAsStateWithLifecycle()
+                        val appDark = mode.isDark()
+                        val paper = currentReaderPaper()
+                        val followTheme by viewModel.readerPaperFollowTheme.collectAsStateWithLifecycle()
                         ReaderBrightnessDialog(
                             level = brightness,
                             system = brightnessSystem,
+                            paper = paper,
+                            followTheme = followTheme,
                             onLevel = viewModel::setBrightness,
                             onSystem = viewModel::setBrightnessSystem,
+                            onPaper = { viewModel.setReaderPaper(it, appDark) },
+                            onFollowTheme = viewModel::setReaderPaperFollowTheme,
                             onDismiss = viewModel::closePanel,
                         )
                     }
@@ -477,7 +487,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                         ReaderSearchDialog(
                             state = search,
                             onQueryChange = viewModel::setSearchQuery,
-                            onSearch = ::runSearch,
+                            onSearch = viewModel::search,
                             onOpen = ::openSearchHit,
                             onDismiss = viewModel::closePanel,
                         )
@@ -486,50 +496,78 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                 }
             }
         }
+    }
+
+    /** The status line under the page and the menu's top bar and bottom controls */
+    private fun setBarsContent(session: ReaderRepository.Session) {
         footer.setContent {
             val locator by viewModel.locator.collectAsStateWithLifecycle()
             val total by viewModel.totalPages.collectAsStateWithLifecycle()
-            val mode by viewModel.themeMode.collectAsStateWithLifecycle()
-            val night = mode.isDark()
+            val paper = currentReaderPaper()
             locator?.let {
                 ReaderFooter(
                     locator = it,
                     total = total,
                     chapterProgress = viewModel.format == BookFormat.EPUB,
-                    background = Color(pageBackground(night)),
-                    contentColor = Color(if (night) DARK_TEXT else LIGHT_TEXT).copy(alpha = 0.8f),
+                    background = Color(pageBackground(paper)),
+                    contentColor = Color(pageText(paper)).copy(alpha = 0.72f),
                 )
             }
         }
         controls.setContent {
             val topInset = with(LocalDensity.current) { headerInset.intValue.toDp() }
+            val visible by viewModel.controlsVisible.collectAsStateWithLifecycle()
+            val bookmarked by viewModel.bookmarked.collectAsStateWithLifecycle()
+            val paper = currentReaderPaper()
             ReaderTheme {
                 ReaderHeader(
-                    session.book.title, topInset, onBack = ::finish,
+                    visible = visible,
+                    title = session.book.title,
+                    topInset = topInset,
+                    bookmarked = bookmarked,
+                    palette = paperPalette(paper),
+                    onBack = ::finish,
                     // Only EPUB text can be searched
                     onSearch = if (viewModel.format == BookFormat.EPUB) ({ viewModel.showPanel(ReaderPanel.Search) }) else null,
+                    onToggleBookmark = viewModel::toggleBookmark,
                 )
             }
         }
         bottomControls.setContent {
+            val visible by viewModel.controlsVisible.collectAsStateWithLifecycle()
             val locator by viewModel.locator.collectAsStateWithLifecycle()
-            val bookmarked by viewModel.bookmarked.collectAsStateWithLifecycle()
+            val totalPages by viewModel.totalPages.collectAsStateWithLifecycle()
+            val chapterPages by viewModel.chapterPages.collectAsStateWithLifecycle()
+            val returnPoint by viewModel.returnPoint.collectAsStateWithLifecycle()
+            val paper = currentReaderPaper()
             ReaderTheme {
                 ReaderControls(
+                    visible = visible,
                     progress = (locator?.locations?.totalProgression ?: 0.0).toFloat(),
-                    bookmarked = bookmarked,
                     hasChapters = viewModel.chapters.isNotEmpty(),
+                    isEpub = viewModel.format == BookFormat.EPUB,
+                    palette = paperPalette(paper),
+                    chapterPreview = { pct -> chapterTitleAt(viewModel.chapters, chapterPages, totalPages, pct) },
+                    returnPoint = returnPoint,
+                    onReturnPrevious = ::returnToPrevious,
+                    onDismissReturn = viewModel::clearReturnPoint,
                     onPreviousChapter = { goChapter(-1) },
                     onNextChapter = { goChapter(1) },
                     onSeek = ::seekTo,
                     onOpenContents = ::openContents,
-                    onToggleBookmark = viewModel::toggleBookmark,
                     onOpenBrightness = { viewModel.showPanel(ReaderPanel.Brightness) },
+                    onOpenTypography = { viewModel.showPanel(ReaderPanel.Typography) },
                     onOpenSettings = { viewModel.showPanel(ReaderPanel.Settings) },
                 )
             }
         }
+    }
 
+    /** Applies the ViewModel's state and the settings to the page, window and navigator while the screen is shown */
+    private fun collectState(session: ReaderRepository.Session) {
+        val pageTurns = checkNotNull(pageTurns)
+        val navigator = navigator
+        val epub = epubNavigator
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.messages.collect(::showMessage) }
@@ -542,16 +580,8 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                     }
                 }
                 launch { viewModel.pageAnimation.collect { pageTurns.animation = it } }
-                // Brightness from the menu's slider, or the system's; only this window, so leaving the reader restores the system's
-                launch {
-                    combine(viewModel.brightness, viewModel.brightnessSystem, ::Pair).collect { (level, system) ->
-                        window.attributes = window.attributes.apply {
-                            screenBrightness = if (system) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else backlightFor(level)
-                        }
-                        veil.alpha = if (system) 0 else (dimFor(level) * 255).roundToInt()
-                        pageTurns.dim = veil.alpha / 255f
-                    }
-                }
+                launch { viewModel.screenBrightness.collect { applyScreenBrightness(window, veil, pageTurns, it) } }
+                launch { viewModel.statusBarVisible.collect { updateStatusBar() } }
                 if (epub != null) {
                     // The page's text selection lives only as long as its menu: closing the menu,
                     // or turning the selection into a highlight, clears it
@@ -571,15 +601,27 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                                 epub.applyDecorations(highlights.mapNotNull { it.toDecoration() }, HIGHLIGHT_GROUP)
                             }
                     }
-                }
-                // Appearance (Me tab) and text style (reading settings) apply to the page right away
-                launch {
-                    combine(viewModel.themeMode, viewModel.readingStyle, ::Pair).collect { (mode, style) ->
-                        val night = isDark(mode)
-                        content.setBackgroundColor(pageBackground(night))
-                        pageTurns.pageColor = pageBackground(night)
-                        epub?.submitPreferences(readerPreferences(night, style))
+                    // The search hit last opened, marked so it's easy to spot after the jump; a new search clears it
+                    launch {
+                        viewModel.searchHit.collect { hit ->
+                            val marked = hit?.let { listOf(Decoration("search", it, Decoration.Style.Highlight(tint = SEARCH_HIGHLIGHT.toArgb()))) }
+                            epub.applyDecorations(marked.orEmpty(), SEARCH_GROUP)
+                        }
                     }
+                }
+                // Appearance (Me tab), paper preset (brightness sheet) and text style apply to the page right away
+                launch {
+                    combine(
+                        viewModel.themeMode,
+                        viewModel.readerPaper,
+                        viewModel.readerPaperFollowTheme,
+                        viewModel.readingStyle,
+                    ) { mode, paper, follow, style -> effectivePaper(mode, paper, follow) to style }
+                        .collect { (paper, style) ->
+                            content.setBackgroundColor(pageBackground(paper))
+                            pageTurns.pageColor = pageBackground(paper)
+                            epub?.submitPreferences(readerPreferences(paper, style))
+                        }
                 }
                 // Page turn direction picked in the settings (the first value is already in place): a PDF re-lays out its pages,
                 // a comic's pager reverses its order
@@ -589,11 +631,6 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
                         comicNavigator?.rightToLeft = rtl
                     }
                 }
-                // Toggling "hide status bar" in settings takes effect immediately
-                viewModel.hideStatusBar.collect { hide ->
-                    hideStatusBar = hide
-                    updateStatusBar()
-                }
             }
         }
     }
@@ -602,7 +639,7 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
     private fun updateStatusBar() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (hideStatusBar && !controlsVisible) {
+        if (!viewModel.statusBarVisible.value) {
             controller.hide(WindowInsetsCompat.Type.statusBars())
         } else {
             controller.show(WindowInsetsCompat.Type.statusBars())
@@ -655,23 +692,28 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
 
     private fun goChapter(step: Int) {
         lifecycleScope.launch {
+            val origin = viewModel.locator.value
             val target = adjacentChapter(viewModel.chapterLinks, currentChapter(), step)
             when {
                 target == null -> showMessage(if (step < 0) getString(R.string.first_chapter) else getString(R.string.last_chapter))
-                !navigator.go(target) -> showMessage(getString(R.string.chapter_jump_failed))
+                navigator.go(target) -> viewModel.rememberReturnPoint(origin)
+                else -> showMessage(getString(R.string.chapter_jump_failed))
             }
         }
     }
 
     private fun openChapter(index: Int): Boolean {
+        val origin = viewModel.locator.value
         val opened = viewModel.chapterLinks.getOrNull(index)?.let { (link, _) -> navigator.go(link) } == true
-        if (!opened) showMessage(getString(R.string.chapter_jump_failed))
+        if (opened) viewModel.rememberReturnPoint(origin) else showMessage(getString(R.string.chapter_jump_failed))
         return opened
     }
 
     /** Goes to the part of the book [illustration] is in, closing the gallery and the drawer */
     private fun openIllustration(illustration: Illustration) {
+        val origin = viewModel.locator.value
         if (navigator.go(illustration.chapter)) {
+            viewModel.rememberReturnPoint(origin)
             viewModel.closeGallery()
             viewModel.closePanel()
         } else {
@@ -681,38 +723,35 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
 
     /** The progress slider was released at [progression] of the whole book */
     private suspend fun seekTo(progression: Float): Boolean {
+        val origin = viewModel.locator.value
         val destination = viewModel.locate(progression.toDouble())
         val opened = destination != null && navigator.go(destination)
-        if (!opened) showMessage(getString(R.string.position_jump_failed))
+        if (opened) viewModel.rememberReturnPoint(origin) else showMessage(getString(R.string.position_jump_failed))
         return opened
+    }
+
+    /** Jumps back to the spot saved before the most recent seek / chapter / search jump */
+    private fun returnToPrevious() {
+        val target = viewModel.returnPoint.value?.locator ?: return
+        if (navigator.go(target)) viewModel.clearReturnPoint() else showMessage(getString(R.string.position_jump_failed))
     }
 
     /** Jumps to a saved location (a bookmark or note), with [failure] shown when it can't */
     private fun goTo(locatorJson: String, failure: String): Boolean {
+        val origin = viewModel.locator.value
         val target = runCatching { Locator.fromJSON(JSONObject(locatorJson)) }.getOrNull()
         val opened = target != null && navigator.go(target)
-        if (!opened) showMessage(failure)
+        if (opened) viewModel.rememberReturnPoint(origin) else showMessage(failure)
         return opened
     }
 
-    private fun runSearch() {
-        // A new search drops the previous hit's highlight from the page
-        lifecycleScope.launch { epubNavigator?.applyDecorations(emptyList(), SEARCH_GROUP) }
-        viewModel.search()
-    }
-
     private fun openSearchHit(hit: Locator) {
-        if (!navigator.go(hit)) {
+        val origin = viewModel.locator.value
+        if (navigator.go(hit)) {
+            viewModel.rememberReturnPoint(origin)
+            viewModel.onSearchHitOpened(hit)
+        } else {
             showMessage(getString(R.string.position_jump_failed))
-            return
-        }
-        viewModel.closePanel()
-        // Mark the hit on the page so it's easy to spot after the jump
-        lifecycleScope.launch {
-            epubNavigator?.applyDecorations(
-                listOf(Decoration("search", hit, Decoration.Style.Highlight(tint = SEARCH_HIGHLIGHT.toArgb()))),
-                SEARCH_GROUP,
-            )
         }
     }
 
@@ -737,18 +776,24 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
         }
     }
 
-    /** Same rule as [ThemeMode.isDark], for use outside Compose (System follows the device night mode) */
-    private fun isDark(mode: ThemeMode) = when (mode) {
-        ThemeMode.System ->
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        ThemeMode.Light -> false
-        ThemeMode.Dark -> true
+    /** [ThemeMode.isDark] outside Compose, System following this activity's night mode */
+    private fun isDark(mode: ThemeMode) =
+        mode.isDark((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+
+    private fun effectivePaper(mode: ThemeMode, paper: ReaderPaper, followTheme: Boolean): ReaderPaper =
+        resolveReaderPaper(paper, followTheme, isDark(mode))
+
+    @Composable
+    private fun currentReaderPaper(): ReaderPaper {
+        val mode by viewModel.themeMode.collectAsStateWithLifecycle()
+        val paper by viewModel.readerPaper.collectAsStateWithLifecycle()
+        val follow by viewModel.readerPaperFollowTheme.collectAsStateWithLifecycle()
+        return resolveReaderPaper(paper, follow, mode.isDark())
     }
 
     @Composable
     private fun ReaderTheme(content: @Composable () -> Unit) {
-        val mode by viewModel.themeMode.collectAsStateWithLifecycle()
-        val dark = mode.isDark()
+        val dark = currentReaderPaper().isDark
         LaunchedEffect(dark) {
             val style = if (dark) SystemBarStyle.dark(TRANSPARENT) else SystemBarStyle.light(TRANSPARENT, TRANSPARENT)
             enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
@@ -761,11 +806,6 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
 
     private fun showMessage(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(STATE_CONTROLS_VISIBLE, controlsVisible)
-        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -811,40 +851,12 @@ class ReaderActivity : AppCompatActivity(), EpubNavigatorFragment.Listener {
     companion object {
         private const val EXTRA_BOOK_ID = "book_id"
         private const val NAVIGATOR_TAG = "navigator"
-        private const val STATE_CONTROLS_VISIBLE = "controls_visible"
 
         fun intent(context: Context, bookId: String) =
             Intent(context, ReaderActivity::class.java).putExtra(EXTRA_BOOK_ID, bookId)
     }
 }
 
-@Composable
-private fun ReaderHeader(title: String, topInset: Dp, onBack: () -> Unit, onSearch: (() -> Unit)?) {
-    val context = LocalContext.current
-    Surface(color = MaterialTheme.colorScheme.background) {
-        // When the status bar overlays the top bar, the bar's background extends under it and the content moves down
-        Column(Modifier.padding(top = topInset)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.S, vertical = Space.XS),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, context.getString(R.string.back)) }
-                Text(
-                    title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = Space.S),
-                )
-                onSearch?.let { IconButton(onClick = it) { Icon(AppIcons.Search, context.getString(R.string.search)) } }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-    }
-}
-
-private const val SEEK_SETTLE_MS = 500L
 
 /** Taps within this share of the page width from either edge (at least [TAP_EDGE_MIN] px) turn the page */
 private const val TAP_EDGE_RATIO = 0.3f
@@ -855,108 +867,3 @@ private const val SELECTION_WATCH_MS = 300L
 
 /** Decoration group for the in-page highlight of the last opened search hit */
 private const val SEARCH_GROUP = "search"
-
-// Page colors: the dark page matches the app's dark background so it blends with the menus;
-// dark text is slightly dimmed to cut glare
-private val DARK_PAGE = 0xFF0E0E0F.toInt()
-private val DARK_TEXT = 0xFFDADADA.toInt()
-private val LIGHT_PAGE = 0xFFFFFFFF.toInt()
-private val LIGHT_TEXT = 0xFF141414.toInt()
-
-private fun pageBackground(dark: Boolean) = if (dark) DARK_PAGE else LIGHT_PAGE
-
-/** PDF pages turn sideways like a book's, right to left for manga */
-private fun pdfPreferences(rightToLeft: Boolean) =
-    PdfiumPreferences(readingProgression = if (rightToLeft) ReadingProgression.RTL else ReadingProgression.LTR)
-
-/** EPUB page appearance: light / dark colors plus the user's text style */
-@OptIn(ExperimentalReadiumApi::class)
-private fun readerPreferences(dark: Boolean, style: ReadingStyle) = EpubPreferences(
-    theme = if (dark) Theme.DARK else Theme.LIGHT,
-    backgroundColor = ReadiumColor(pageBackground(dark)),
-    textColor = ReadiumColor(if (dark) DARK_TEXT else LIGHT_TEXT),
-    fontFamily = style.fontFamily?.let(::FontFamily),
-    fontSize = style.fontSize,
-    fontWeight = style.fontWeight,
-    lineHeight = style.lineHeight,
-    paragraphSpacing = style.paragraphSpacing,
-    pageMargins = style.pageMargins,
-    publisherStyles = !style.overridesPublisherStyles,
-)
-
-/**
- * Bottom menu: previous chapter / whole-book progress slider / next chapter, with contents, bookmark, brightness and reading settings below
- * A book without contents (a comic) has no chapter buttons. [onSeek] jumps to a progression and returns whether it worked
- */
-@Composable
-private fun ReaderControls(
-    progress: Float,
-    bookmarked: Boolean,
-    hasChapters: Boolean,
-    onPreviousChapter: () -> Unit,
-    onNextChapter: () -> Unit,
-    onSeek: suspend (Float) -> Boolean,
-    onOpenContents: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onOpenBrightness: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // Slider position while dragging; after release and the jump, it waits a moment before handing back to the real progress so the slider doesn't snap back before the reading position updates
-    var seeking by remember { mutableStateOf<Float?>(null) }
-    var seekJob by remember { mutableStateOf<Job?>(null) }
-
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Column {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            seeking?.let {
-                Text(
-                    ShelfFormat.percent(it.toDouble()),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = Space.S),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.S),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasChapters) TextButton(onClick = onPreviousChapter) { Text(context.getString(R.string.previous_chapter)) }
-                Slider(
-                    value = seeking ?: progress,
-                    onValueChange = {
-                        // Dragging again before the last release was handed back: don't let it reset the slider midway
-                        seekJob?.cancel()
-                        seeking = it
-                    },
-                    onValueChangeFinished = {
-                        seeking?.let { target ->
-                            seekJob = scope.launch {
-                                if (onSeek(target)) delay(SEEK_SETTLE_MS)
-                                seeking = null
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f).padding(horizontal = Space.XS),
-                )
-                if (hasChapters) TextButton(onClick = onNextChapter) { Text(context.getString(R.string.next_chapter)) }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.S, vertical = Space.XS),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onOpenContents) { Icon(AppIcons.List, context.getString(R.string.contents_bookmarks)) }
-                IconToggleButton(checked = bookmarked, onCheckedChange = { onToggleBookmark() }) {
-                    Icon(
-                        if (bookmarked) AppIcons.Check else AppIcons.Bookmark,
-                        if (bookmarked) context.getString(R.string.remove_bookmark) else context.getString(R.string.add_bookmark),
-                    )
-                }
-                IconButton(onClick = onOpenBrightness) { Icon(AppIcons.Brightness, context.getString(R.string.brightness)) }
-                IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, context.getString(R.string.reader_settings)) }
-            }
-        }
-    }
-}

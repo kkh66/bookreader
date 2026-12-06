@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
@@ -49,7 +50,14 @@ fun ReadingBehaviorControls(
 
 /** Toggle row clickable as a whole: title + description + Switch on the right */
 @Composable
-fun ToggleRow(on: Boolean, title: String, subtitle: String, onChange: (Boolean) -> Unit) {
+fun ToggleRow(
+    on: Boolean,
+    title: String,
+    subtitle: String,
+    onChange: (Boolean) -> Unit,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     Row(
         Modifier.fillMaxWidth()
             .toggleable(value = on, onValueChange = onChange, role = Role.Switch)
@@ -57,8 +65,8 @@ fun ToggleRow(on: Boolean, title: String, subtitle: String, onChange: (Boolean) 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = Space.M)) {
-            Text(title, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, fontSize = 16.sp, color = titleColor)
+            Text(subtitle, fontSize = 13.sp, color = subtitleColor)
         }
         // The row handles clicks; the Switch is display only
         Switch(checked = on, onCheckedChange = null)

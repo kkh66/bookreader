@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -41,6 +42,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bookreader.app.R
+import com.bookreader.app.data.Book
 import com.bookreader.app.data.DayStat
 import com.bookreader.app.data.PeriodStats
 import com.bookreader.app.data.ReadingStats
@@ -71,9 +75,15 @@ import com.bookreader.app.ui.shelf.ShelfFormat
 import com.bookreader.app.ui.theme.AppIcons
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.roundToInt
+
+private const val DAILY_GOAL_MINUTES = 30
 
 @Composable
-fun StatsScreen(viewModel: StatsViewModel = viewModel(factory = StatsViewModel.Factory)) {
+fun StatsScreen(
+    onOpenBook: (Book) -> Unit = {},
+    viewModel: StatsViewModel = viewModel(factory = StatsViewModel.Factory),
+) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val summary = state.summary
@@ -84,7 +94,7 @@ fun StatsScreen(viewModel: StatsViewModel = viewModel(factory = StatsViewModel.F
             Modifier.padding(horizontal = PagePadding, vertical = Space.L),
             verticalArrangement = Arrangement.spacedBy(Space.M),
         ) {
-            TodayCard(summary.todaySeconds, state.today)
+            TodayCard(summary.todaySeconds, summary.streakDays, state.today)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
                 Tile(context.getString(R.string.total_reading), duration(summary.totalSeconds))
                 Tile(context.getString(R.string.books_read), context.resources.getQuantityString(R.plurals.books_value, summary.bookCount, summary.bookCount))
@@ -92,24 +102,70 @@ fun StatsScreen(viewModel: StatsViewModel = viewModel(factory = StatsViewModel.F
             }
             PeriodCard(state.chart, state.today, state.canGoBack, state.canGoForward, viewModel::setPeriod, viewModel::shift)
             CalendarCard(state.stats, state.today)
-            if (state.history.isNotEmpty()) TopBooksCard(state.history)
+            if (state.history.isNotEmpty()) TopBooksCard(state.history, onOpenBook)
         }
     }
 }
 
-/** Today on its own card: minutes read and the date */
+/** Hero card for today's reading: time read, streak badge, and a gentle circular ring toward the daily reading goal */
 @Composable
-private fun TodayCard(seconds: Long, today: LocalDate) {
+private fun TodayCard(seconds: Long, streakDays: Int, today: LocalDate) {
     val context = LocalContext.current
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = MaterialTheme.colorScheme
+    val secondary = colors.onSurfaceVariant
+    val goalProgress = (seconds / (DAILY_GOAL_MINUTES * 60f)).coerceIn(0f, 1f)
+    val reached = seconds >= DAILY_GOAL_MINUTES * 60L
     SurfaceCard {
-        Column(Modifier.padding(Space.L)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(context.getString(R.string.reading_today), fontSize = 14.sp, color = secondary, modifier = Modifier.weight(1f))
-                Text("${monthDay(today)} ${weekday(today)}", fontSize = 14.sp, color = secondary)
+        Row(Modifier.padding(Space.L), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${context.getString(R.string.reading_today)} · ${monthDay(today)} ${weekday(today)}",
+                    fontSize = 13.sp,
+                    color = secondary,
+                )
+                Gap(Space.XS)
+                Text(todayText(seconds), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Gap(Space.S)
+                if (streakDays > 0) {
+                    Text(
+                        context.getString(R.string.streak_badge, streakDays),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.primary.copy(alpha = 0.12f))
+                            .padding(horizontal = Space.M, vertical = 4.dp),
+                    )
+                } else {
+                    Text(
+                        if (reached) context.getString(R.string.daily_goal_done) else context.getString(R.string.daily_goal_hint, DAILY_GOAL_MINUTES),
+                        fontSize = 12.sp,
+                        color = if (reached) colors.primary else secondary,
+                    )
+                }
             }
-            Gap(Space.XS)
-            Text(todayText(seconds), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.padding(start = Space.M).size(68.dp), contentAlignment = Alignment.Center) {
+                val track = colors.outlineVariant
+                val accent = colors.primary
+                Canvas(Modifier.fillMaxSize().padding(4.dp)) {
+                    val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                    drawArc(track, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
+                    if (goalProgress > 0f) {
+                        drawArc(accent, startAngle = -90f, sweepAngle = 360f * goalProgress, useCenter = false, style = stroke)
+                    }
+                }
+                if (reached) {
+                    Icon(AppIcons.Check, context.getString(R.string.daily_goal_done), Modifier.size(22.dp), tint = accent)
+                } else {
+                    Text(
+                        "${(goalProgress * 100).roundToInt()}%",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                    )
+                }
+            }
         }
     }
 }
@@ -357,15 +413,17 @@ private fun levelColor(level: Int): Color =
     if (level == 0) MaterialTheme.colorScheme.outlineVariant
     else MaterialTheme.colorScheme.primary.copy(alpha = listOf(0.3f, 0.5f, 0.75f, 1f)[level - 1])
 
-/** Most read books: the top few, the rest behind "show all" */
+/** Most read books: the top few, the rest behind "show all"; tapping any row opens the book */
 @Composable
-private fun TopBooksCard(history: List<BookTime>) {
+private fun TopBooksCard(history: List<BookTime>, onOpenBook: (Book) -> Unit) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     SurfaceCard {
         Column(Modifier.padding(Space.L)) {
             Text(context.getString(R.string.most_read), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            (if (expanded) history else history.take(TOP_BOOKS)).forEachIndexed { index, item -> RecordRow(index + 1, item) }
+            (if (expanded) history else history.take(TOP_BOOKS)).forEachIndexed { index, item ->
+                RecordRow(index + 1, item) { onOpenBook(item.book) }
+            }
             if (history.size > TOP_BOOKS) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(context.getString(if (expanded) R.string.show_less else R.string.show_all))
@@ -377,12 +435,15 @@ private fun TopBooksCard(history: List<BookTime>) {
 
 private const val TOP_BOOKS = 5
 
-/** A ranked book: cover, progress and time read */
+/** A ranked book: cover, progress, time read, and tap-to-open chevron */
 @Composable
-private fun RecordRow(rank: Int, item: BookTime) {
+private fun RecordRow(rank: Int, item: BookTime, onClick: () -> Unit) {
     val book = item.book
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.padding(vertical = Space.S), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = Space.S),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(rank.toString(), fontSize = 13.sp, color = secondary, textAlign = TextAlign.Center, modifier = Modifier.width(20.dp))
         BookCover(book.title, book.author, item.coverPath, Modifier.padding(start = Space.XS).width(40.dp).aspectRatio(COVER_RATIO))
         Column(Modifier.weight(1f).padding(horizontal = Space.M)) {
@@ -394,7 +455,8 @@ private fun RecordRow(rank: Int, item: BookTime) {
                 Text(ShelfFormat.percent(book.progress), fontSize = 12.sp, color = secondary, modifier = Modifier.padding(start = Space.S))
             }
         }
-        Text(duration(item.seconds), fontSize = 14.sp, color = secondary)
+        Text(duration(item.seconds), fontSize = 13.sp, color = secondary)
+        Icon(AppIcons.ChevronRight, null, Modifier.padding(start = Space.XS).size(18.dp), tint = secondary.copy(alpha = 0.7f))
     }
 }
 

@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bookreader.app.R
 import com.bookreader.app.container
 import com.bookreader.app.data.Book
+import com.bookreader.app.data.BookFormat
 import com.bookreader.app.data.BookRepository
 import com.bookreader.app.data.LibraryRepository
 import com.bookreader.app.data.SettingsRepository
@@ -52,6 +53,50 @@ sealed interface ShelfEntry {
     }
 }
 
+/** Lightweight shelf filter chips */
+enum class ShelfFilter(val label: Int) {
+    All(R.string.filter_all),
+    Reading(R.string.filter_reading),
+    Unread(R.string.filter_unread),
+    Visual(R.string.filter_visual),
+}
+
+/** Shelf sort orders */
+enum class ShelfSort(val label: Int) {
+    Recent(R.string.sort_recent),
+    Added(R.string.sort_added),
+    Title(R.string.sort_title),
+    Progress(R.string.sort_progress),
+}
+
+/** Applies search [query], [filter] and [sort] to shelf items; pure function for easy unit testing */
+internal fun filterAndSortShelf(
+    items: List<ShelfItem>,
+    query: String,
+    filter: ShelfFilter,
+    sort: ShelfSort,
+): List<ShelfItem> {
+    val filtered = items.filter { item ->
+        val book = item.book
+        val matchesFilter = when (filter) {
+            ShelfFilter.All -> true
+            ShelfFilter.Reading -> book.lastReadAt > 0 && book.progress < 0.99
+            ShelfFilter.Unread -> book.lastReadAt == 0L
+            ShelfFilter.Visual -> book.format == BookFormat.PDF || book.format == BookFormat.CBZ
+        }
+        val matchesQuery = query.isBlank() ||
+            book.title.contains(query, ignoreCase = true) ||
+            book.author.contains(query, ignoreCase = true)
+        matchesFilter && matchesQuery
+    }
+    return when (sort) {
+        ShelfSort.Recent -> filtered.sortedByDescending { maxOf(it.book.lastReadAt, it.book.addedAt) }
+        ShelfSort.Added -> filtered.sortedByDescending { it.book.addedAt }
+        ShelfSort.Title -> filtered.sortedBy { it.book.title.lowercase() }
+        ShelfSort.Progress -> filtered.sortedByDescending { it.book.progress }
+    }
+}
+
 /** Sorted books → shelf items: a group takes the position of its first book */
 internal fun shelfEntries(sorted: List<ShelfItem>): List<ShelfEntry> {
     val groups = sorted.filter { it.book.group != null }.groupBy { it.book.group!! }
@@ -63,13 +108,16 @@ internal fun shelfEntries(sorted: List<ShelfItem>): List<ShelfEntry> {
 }
 
 data class ShelfUiState(
-    /** No grouping while searching: matching books are listed directly, including books inside groups */
+    /** No grouping while searching or filtering: matching books are listed directly, including books inside groups */
     val entries: List<ShelfEntry> = emptyList(),
     /** Number of books listed (groups count their books) */
     val count: Int = 0,
     /** Continue reading: the most recently read book */
     val current: ShelfItem? = null,
     val total: Int = 0,
+    val hasVisualBooks: Boolean = false,
+    val filter: ShelfFilter = ShelfFilter.All,
+    val sort: ShelfSort = ShelfSort.Recent,
     val query: String = "",
     val busy: Boolean = false,
     val message: String? = null,
@@ -89,6 +137,8 @@ class ShelfViewModel(
 
 
     private val query = MutableStateFlow("")
+    private val filter = MutableStateFlow(ShelfFilter.All)
+    private val sort = MutableStateFlow(ShelfSort.Recent)
     private val busy = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
 
@@ -97,16 +147,19 @@ class ShelfViewModel(
     }
         .flowOn(Dispatchers.IO)
 
-    val state = combine(items, query, busy, message) { items, query, busy, message ->
-        val sorted = items.sortedByDescending { maxOf(it.book.lastReadAt, it.book.addedAt) }
-        val matched = if (query.isBlank()) sorted else sorted.filter {
-            it.book.title.contains(query, ignoreCase = true) || it.book.author.contains(query, ignoreCase = true)
-        }
+    private val queryState = combine(query, filter, sort, ::Triple)
+
+    val state = combine(items, queryState, busy, message) { items, (query, filter, sort), busy, message ->
+        val matched = filterAndSortShelf(items, query, filter, sort)
+        val flat = query.isNotBlank() || filter != ShelfFilter.All
         ShelfUiState(
-            entries = if (query.isBlank()) shelfEntries(sorted) else matched.map { ShelfEntry.Single(it) },
+            entries = if (flat) matched.map { ShelfEntry.Single(it) } else shelfEntries(matched),
             count = matched.size,
             current = items.filter { it.book.lastReadAt > 0 }.maxByOrNull { it.book.lastReadAt },
             total = items.size,
+            hasVisualBooks = items.any { it.book.format == BookFormat.PDF || it.book.format == BookFormat.CBZ },
+            filter = filter,
+            sort = sort,
             query = query,
             busy = busy,
             message = message,
@@ -135,6 +188,14 @@ class ShelfViewModel(
 
     fun setQuery(value: String) {
         query.value = value
+    }
+
+    fun setFilter(value: ShelfFilter) {
+        filter.value = value
+    }
+
+    fun setSort(value: ShelfSort) {
+        sort.value = value
     }
 
     val grid = settings.shelfGrid

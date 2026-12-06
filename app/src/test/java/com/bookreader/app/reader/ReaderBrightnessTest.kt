@@ -29,4 +29,10 @@ class ReaderBrightnessTest {
             assertTrue("level $level", dimFor(lower) >= dimFor(level))
         }
     }
+
+    @Test
+    fun followingTheSystemLeavesTheWindowAlone() {
+        assertEquals(ScreenBrightness(null, 0f), screenBrightnessFor(0f, system = true))
+        assertEquals(ScreenBrightness(backlightFor(0.1f), dimFor(0.1f)), screenBrightnessFor(0.1f, system = false))
+    }
 }

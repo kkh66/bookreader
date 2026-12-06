@@ -32,4 +32,16 @@ class ReadingStyleTest {
         assertTrue(ReadingStyle(lineHeight = 1.8).overridesPublisherStyles)
         assertTrue(ReadingStyle(paragraphSpacing = 0.5).overridesPublisherStyles)
     }
+
+    @Test
+    fun rhythmPresetsRoundTripAndDetectCustomOverrides() {
+        assertNull(ReadingStyle().rhythm)
+        ReadingRhythm.entries.forEach { preset ->
+            val styled = ReadingStyle().withRhythm(preset)
+            assertEquals(preset, styled.rhythm)
+            assertTrue(styled.overridesPublisherStyles)
+        }
+        val customized = ReadingStyle().withRhythm(ReadingRhythm.Comfort).copy(lineHeight = 1.7)
+        assertNull(customized.rhythm)
+    }
 }

@@ -19,12 +19,14 @@ import com.bookreader.app.data.Bookmark
 import com.bookreader.app.data.Highlight
 import com.bookreader.app.data.HighlightKind
 import com.bookreader.app.data.PageAnimation
+import com.bookreader.app.data.ReaderPaper
 import com.bookreader.app.data.ReadingStyle
 import com.bookreader.app.data.SettingsRepository
 import com.bookreader.app.data.StatsRepository
 import com.bookreader.app.data.UserFont
 import com.bookreader.app.data.bookmarkId
 import com.bookreader.app.data.decodeScaledBitmap
+import com.bookreader.app.ui.shelf.ShelfFormat
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +56,10 @@ import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.util.getOrElse
 
 /** A panel opened over the page */
-internal enum class ReaderPanel { Contents, Settings, Search, Brightness }
+internal enum class ReaderPanel { Contents, Typography, Settings, Search, Brightness }
+
+/** Saved reading spot before a jump (seek, chapter skip, TOC, search), offered as a quick one-tap undo pill */
+internal data class ReturnPoint(val locator: Locator, val label: String?)
 
 /** The menu over the page: what it acts on, the latest copy of a tapped highlight (null for a fresh selection) and the marked text */
 internal data class MarkMenuState(val target: MarkTarget, val current: Highlight?, val text: String)
@@ -86,6 +91,21 @@ class ReaderViewModel(
     val pageAnimation = settings.pageAnimation
     val brightness = settings.readerBrightness
     val brightnessSystem = settings.readerBrightnessSystem.state
+    val readerPaper = settings.readerPaper
+    val readerPaperFollowTheme = settings.readerPaperFollowTheme.state
+    val coverPath: String? = books.find(bookId)?.let { books.cover(it)?.path }
+
+    /** Backlight and veil the reader window applies for the brightness setting */
+    internal val screenBrightness: StateFlow<ScreenBrightness> = combine(brightness, brightnessSystem, ::screenBrightnessFor)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, screenBrightnessFor(brightness.value, brightnessSystem.value))
+
+    /** The menu (top bar and bottom controls) over the page; a tap mid-page toggles it. Kept here so it survives rotation */
+    private val _controlsVisible = MutableStateFlow(true)
+    val controlsVisible: StateFlow<Boolean> = _controlsVisible.asStateFlow()
+
+    /** With "hide status bar" on, the status bar only shows along with the menu */
+    val statusBarVisible: StateFlow<Boolean> = combine(_controlsVisible, hideStatusBar) { controls, hide -> controls || !hide }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     /** Imported fonts registered when the book opened */
     val fonts: List<UserFont> = session?.fonts?.map { it.font }.orEmpty()
@@ -159,6 +179,14 @@ class ReaderViewModel(
     internal val searchState = _searchState.asStateFlow()
     private var searchJob: Job? = null
 
+    /** The search hit last opened, marked on the page; null once a new search starts */
+    private val _searchHit = MutableStateFlow<Locator?>(null)
+    val searchHit: StateFlow<Locator?> = _searchHit.asStateFlow()
+
+    /** Position before the most recent jump so the reader can bounce back in one tap */
+    private val _returnPoint = MutableStateFlow<ReturnPoint?>(null)
+    internal val returnPoint: StateFlow<ReturnPoint?> = _returnPoint.asStateFlow()
+
     /** Long-pressed illustration shown full screen */
     private val _viewingImage = MutableStateFlow<ImageBitmap?>(null)
     val viewingImage = _viewingImage.asStateFlow()
@@ -216,6 +244,29 @@ class ReaderViewModel(
 
     fun setBrightnessSystem(on: Boolean) = settings.readerBrightnessSystem.set(on)
 
+    /** Picks a reading paper theme; picking dark paper in light mode (or vice versa) stops following the app theme */
+    fun setReaderPaper(paper: ReaderPaper, appDark: Boolean) {
+        settings.setReaderPaper(paper)
+        if (paper.isDark != appDark && readerPaperFollowTheme.value) {
+            settings.readerPaperFollowTheme.set(false)
+        }
+    }
+
+    fun setReaderPaperFollowTheme(on: Boolean) = settings.readerPaperFollowTheme.set(on)
+
+    /** Remembers [from] before a non-linear jump so the undo pill can return there */
+    fun rememberReturnPoint(from: Locator? = _locator.value) {
+        val origin = from ?: return
+        val chapter = origin.title?.takeIf { it.isNotBlank() }
+        val pct = origin.locations.totalProgression?.let(ShelfFormat::percent)
+        val label = listOfNotNull(chapter, pct).joinToString(" · ").takeIf { it.isNotBlank() }
+        _returnPoint.value = ReturnPoint(origin, label)
+    }
+
+    fun clearReturnPoint() {
+        _returnPoint.value = null
+    }
+
     /** Page turn direction of this PDF / comic: right to left for Japanese manga */
     fun setRightToLeft(on: Boolean) {
         viewModelScope.launch {
@@ -237,6 +288,10 @@ class ReaderViewModel(
 
     /** Where a whole-book progression (0..1) falls, for the progress slider */
     suspend fun locate(progression: Double): Locator? = session?.publication?.locateProgression(progression)
+
+    fun toggleControls() {
+        _controlsVisible.update { !it }
+    }
 
     fun setCurrentChapter(index: Int) {
         _currentChapter.value = index
@@ -343,6 +398,7 @@ class ReaderViewModel(
         val publication = session?.publication ?: return
         val text = _searchState.value.query.trim().ifEmpty { return }
         searchJob?.cancel()
+        _searchHit.value = null
         _searchState.update { ReaderSearchState(query = it.query, searched = text, running = true) }
         searchJob = viewModelScope.launch {
             try {
@@ -375,6 +431,12 @@ class ReaderViewModel(
                 if (isActive) _searchState.update { it.copy(running = false) }
             }
         }
+    }
+
+    /** The navigator went to [hit]: the panel closes and the hit is marked on the page */
+    fun onSearchHitOpened(hit: Locator) {
+        _searchHit.value = hit
+        closePanel()
     }
 
     fun close() {
