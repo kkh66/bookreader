@@ -5,33 +5,18 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -39,8 +24,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.bookreader.app.R
-import kotlin.math.max
-import kotlin.math.min
+import me.saket.telephoto.zoomable.DoubleClickToZoomListener
+import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.ZoomableContentLocation
+import me.saket.telephoto.zoomable.ZoomableState
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
 
 /** Name of [ImageLongPressBridge] in the pages' JavaScript */
 internal const val IMAGE_BRIDGE = "BookReaderImages"
@@ -83,6 +72,11 @@ internal class ImageLongPressBridge(private val onImage: (src: String) -> Unit) 
 private const val DOUBLE_TAP_SCALE = 2.5f
 private const val MAX_SCALE = 5f
 
+/** Zoom state configured for full-screen illustrations */
+@Composable
+internal fun rememberImageZoomState(): ZoomableState =
+    rememberZoomableState(ZoomSpec(maxZoomFactor = MAX_SCALE))
+
 /**
  * Full-screen illustration on black: pinch or double-tap to zoom, drag to pan while zoomed, tap or back to close
  */
@@ -119,62 +113,27 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable BoxSco
 
 /**
  * An image fitted to its box: pinch or double-tap to zoom, drag to pan while zoomed, tap for [onTap].
- * A one-finger drag at normal size is left alone, so a pager around it can swipe to the next image
+ * Powered by telephoto so unzoomed swipes and panning past the image's edge hand off cleanly to an enclosing pager
  */
 @Composable
-internal fun ZoomableImage(image: ImageBitmap, onTap: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ZoomableImage(
+    image: ImageBitmap,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    state: ZoomableState = rememberImageZoomState(),
+) {
     val context = LocalContext.current
-    val tap by rememberUpdatedState(onTap)
-    var scale by remember { mutableFloatStateOf(1f) }
-    // Translation of the image from its centered position, in px
-    var offset by remember { mutableStateOf(Offset.Zero) }
-
-    // The zoomed image can't be dragged past its own edges, and stays centered along a side that fits on screen
-    fun clamped(translation: Offset, atScale: Float, bounds: IntSize): Offset {
-        val fit = min(bounds.width / image.width.toFloat(), bounds.height / image.height.toFloat())
-        val maxX = max(0f, (image.width * fit * atScale - bounds.width) / 2)
-        val maxY = max(0f, (image.height * fit * atScale - bounds.height) / 2)
-        return Offset(translation.x.coerceIn(-maxX, maxX), translation.y.coerceIn(-maxY, maxY))
-    }
-
-    // Changes the scale while keeping the image point under [focus] where it is, then moves it by [pan]
-    fun zoom(to: Float, focus: Offset, pan: Offset, bounds: IntSize) {
-        val fromCenter = focus - Offset(bounds.width / 2f, bounds.height / 2f)
-        offset = clamped(fromCenter - (fromCenter - offset) * (to / scale) + pan, to, bounds)
-        scale = to
-    }
-
-    Box(
-        modifier
-            .pointerInput(image) {
-                detectTapGestures(
-                    onTap = { tap() },
-                    onDoubleTap = { at -> zoom(if (scale > 1f) 1f else DOUBLE_TAP_SCALE, at, Offset.Zero, size) },
-                )
-            }
-            .pointerInput(image) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        // Pinching, or dragging a zoomed image; a plain swipe is left to the pager
-                        if (event.changes.count { it.pressed } > 1 || scale > 1f) {
-                            zoom((scale * event.calculateZoom()).coerceIn(1f, MAX_SCALE), event.calculateCentroid(), event.calculatePan(), size)
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
-    ) {
-        Image(
-            image,
-            contentDescription = context.getString(R.string.illustration),
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            },
-        )
-    }
+    state.setContentLocation(
+        ZoomableContentLocation.scaledInsideAndCenterAligned(Size(image.width.toFloat(), image.height.toFloat())),
+    )
+    Image(
+        image,
+        contentDescription = context.getString(R.string.illustration),
+        contentScale = ContentScale.Inside,
+        modifier = modifier.zoomable(
+            state = state,
+            onClick = { onTap() },
+            onDoubleClick = DoubleClickToZoomListener.cycle(DOUBLE_TAP_SCALE),
+        ),
+    )
 }

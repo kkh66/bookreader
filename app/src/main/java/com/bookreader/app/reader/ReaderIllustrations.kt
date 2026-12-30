@@ -1,6 +1,7 @@
 package com.bookreader.app.reader
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.SnapSpec
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -175,8 +177,13 @@ internal fun IllustrationGallery(
     val pager = rememberPagerState(initialPage = start) { illustrations.size }
     FullScreenDialog(onDismiss) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { illustrations[it].href.toString() }) { page ->
+            val zoom = rememberImageZoomState()
             val image by produceState<ImageBitmap?>(null, illustrations[page]) { value = load(illustrations[page]) }
-            image?.let { ZoomableImage(it, onTap = onDismiss, modifier = Modifier.fillMaxSize()) }
+            image?.let { ZoomableImage(it, onTap = onDismiss, modifier = Modifier.fillMaxSize(), state = zoom) }
+            if (pager.settledPage != page) {
+                // Off screen: back to fitting the page, so coming back to it doesn't find it still zoomed
+                LaunchedEffect(Unit) { zoom.resetZoom(SnapSpec()) }
+            }
         }
         val current = illustrations[pager.currentPage]
         Row(
