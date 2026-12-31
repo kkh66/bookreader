@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.RectF
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.annotation.ColorInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -20,15 +21,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -305,18 +307,37 @@ private fun MenuAction(text: String, accent: Boolean = false, onClick: () -> Uni
     )
 }
 
-/** Edits a highlight's note, showing the marked text above the field; what's typed survives the activity being recreated */
+/** Edits a highlight's note in an in-window overlay (under the brightness veil); what's typed survives activity recreation */
 @Composable
 internal fun NoteDialog(highlight: Highlight, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var note by rememberSaveable(highlight.id) { mutableStateOf(highlight.note) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(context.getString(R.string.notes)) },
-        text = {
-            Column {
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(interactionSource = null, indication = null, onClick = onDismiss)
+            .imePadding()
+            .padding(horizontal = Space.XL),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 12.dp,
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                .clickable(interactionSource = null, indication = null) {},
+        ) {
+            Column(Modifier.padding(Space.XL)) {
+                Text(
+                    context.getString(R.string.notes),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 // Quoted text with a bar in the highlight's color
-                Row(Modifier.height(IntrinsicSize.Min)) {
+                Row(Modifier.padding(top = Space.M).height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(Color(highlightColor(highlight.color))))
                     Text(
                         highlight.text, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -333,11 +354,16 @@ internal fun NoteDialog(highlight: Highlight, onSave: (String) -> Unit, onDismis
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth().padding(top = Space.M).focusRequester(focus),
                 )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Space.M),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) { Text(context.getString(R.string.cancel)) }
+                    TextButton(onClick = { onSave(note.trim()) }) { Text(context.getString(R.string.save), fontWeight = FontWeight.SemiBold) }
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { onSave(note.trim()) }) { Text(context.getString(R.string.save), fontWeight = FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(context.getString(R.string.cancel)) } },
-    )
+        }
+    }
 }
 
 /** Selection actions that leave the reader: copy, dictionary apps, share, web search */

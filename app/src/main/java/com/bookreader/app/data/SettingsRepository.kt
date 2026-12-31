@@ -128,8 +128,17 @@ class SettingsRepository(context: Context) {
     /** Hide the system status bar while reading, show it again with the menu */
     val readerHideStatusBar = Toggle("reader_hide_status_bar", default = true)
 
-    /** The reader follows the system brightness; off once the menu's brightness slider is dragged */
-    val readerBrightnessSystem = Toggle("reader_brightness_system", default = true)
+    /** Slide up or down on the left side of the reading page to adjust brightness */
+    val brightnessGesture = Toggle("reader_brightness_gesture", default = true)
+
+    /** Light-paper reader brightness follows the system; off once adjusted on a light paper */
+    val readerBrightnessSystem = Toggle(KEY_READER_BRIGHTNESS_SYSTEM, default = true)
+
+    /** Dark-paper reader brightness follows the system; remembered separately from light paper */
+    val readerBrightnessDarkSystem = Toggle(
+        KEY_READER_BRIGHTNESS_DARK_SYSTEM,
+        default = prefs.getBoolean(KEY_READER_BRIGHTNESS_SYSTEM, true),
+    )
 
     /** Selected reading paper theme; paired with [readerPaperFollowTheme] for automatic light/dark switching */
     private val _readerPaper = MutableStateFlow(
@@ -145,13 +154,32 @@ class SettingsRepository(context: Context) {
     /** When on, light app mode uses light paper and dark app mode uses dark paper; overridden if the user picks the opposite polarity */
     val readerPaperFollowTheme = Toggle(KEY_READER_PAPER_FOLLOW_THEME, default = true)
 
-    /** Position of the reader menu's brightness slider, 0..1; see [com.bookreader.app.reader.backlightFor] */
+    /** Light-paper brightness slider position, 0..1; see [com.bookreader.app.reader.backlightFor] */
     private val _readerBrightness = MutableStateFlow(prefs.getFloat(KEY_READER_BRIGHTNESS, 0.6f))
     val readerBrightness: StateFlow<Float> = _readerBrightness.asStateFlow()
 
-    fun setReaderBrightness(level: Float) {
-        prefs.edit().putFloat(KEY_READER_BRIGHTNESS, level).apply()
+    fun setReaderBrightness(level: Float, persist: Boolean = true) {
         _readerBrightness.value = level
+        if (persist) prefs.edit().putFloat(KEY_READER_BRIGHTNESS, level).apply()
+    }
+
+    /** Dark-paper brightness slider position, 0..1; remembered separately from light paper */
+    private val _readerBrightnessDark = MutableStateFlow(
+        prefs.getFloat(KEY_READER_BRIGHTNESS_DARK, prefs.getFloat(KEY_READER_BRIGHTNESS, 0.35f)),
+    )
+    val readerBrightnessDark: StateFlow<Float> = _readerBrightnessDark.asStateFlow()
+
+    fun setReaderBrightnessDark(level: Float, persist: Boolean = true) {
+        _readerBrightnessDark.value = level
+        if (persist) prefs.edit().putFloat(KEY_READER_BRIGHTNESS_DARK, level).apply()
+    }
+
+    /** Persists the current in-memory light and dark brightness values after a drag finishes */
+    fun persistReaderBrightness() {
+        prefs.edit()
+            .putFloat(KEY_READER_BRIGHTNESS, _readerBrightness.value)
+            .putFloat(KEY_READER_BRIGHTNESS_DARK, _readerBrightnessDark.value)
+            .apply()
     }
 
     /** Shelf reminder after restoring a backup, which leaves library passwords out */
@@ -207,6 +235,9 @@ class SettingsRepository(context: Context) {
         const val KEY_HIGHLIGHT_COLOR = "highlight_color"
         const val KEY_PAGE_ANIMATION = "page_animation"
         const val KEY_READER_BRIGHTNESS = "reader_brightness"
+        const val KEY_READER_BRIGHTNESS_SYSTEM = "reader_brightness_system"
+        const val KEY_READER_BRIGHTNESS_DARK = "reader_brightness_dark"
+        const val KEY_READER_BRIGHTNESS_DARK_SYSTEM = "reader_brightness_dark_system"
         const val KEY_READER_PAPER = "reader_paper"
         const val KEY_READER_PAPER_FOLLOW_THEME = "reader_paper_follow_theme"
         const val KEY_PASSWORD_NOTICE = "restore_password_notice"

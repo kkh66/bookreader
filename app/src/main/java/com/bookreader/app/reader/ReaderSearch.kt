@@ -1,5 +1,6 @@
 package com.bookreader.app.reader
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,8 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.bookreader.app.R
 import com.bookreader.app.ui.components.PagePadding
 import com.bookreader.app.ui.components.SearchHeader
@@ -63,42 +62,40 @@ internal fun ReaderSearchDialog(
 ) {
     val context = LocalContext.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    BackHandler(onBack = onDismiss)
+    Surface(
+        Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {},
+        color = MaterialTheme.colorScheme.background,
     ) {
-        ReaderDialogBars()
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.systemBarsPadding().imePadding()) {
-                SearchHeader(
-                    query = state.query,
-                    onQueryChange = onQueryChange,
-                    placeholder = context.getString(R.string.search_book_hint),
-                    onClose = onDismiss,
-                    horizontalPadding = Space.L,
-                    onSearch = onSearch,
-                )
-                Column(Modifier.padding(horizontal = PagePadding, vertical = Space.M)) {
-                    if (state.running) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = Space.S))
-                    val status = when {
-                        state.error != null -> state.error
-                        state.searched == null -> context.getString(R.string.search_book_instruction)
-                        state.running -> context.getString(R.string.search_found, state.results.size)
-                        state.results.isEmpty() -> context.getString(R.string.search_no_match, state.searched)
-                        state.truncated -> context.getString(R.string.search_truncated, MAX_RESULTS)
-                        else -> context.getString(R.string.search_result_count, state.results.size)
-                    }
-                    Text(
-                        status.orEmpty(), fontSize = 13.sp,
-                        color = if (state.error != null) MaterialTheme.colorScheme.error else secondary,
-                    )
+        Column(Modifier.systemBarsPadding().imePadding()) {
+            SearchHeader(
+                query = state.query,
+                onQueryChange = onQueryChange,
+                placeholder = context.getString(R.string.search_book_hint),
+                onClose = onDismiss,
+                horizontalPadding = Space.L,
+                onSearch = onSearch,
+            )
+            Column(Modifier.padding(horizontal = PagePadding, vertical = Space.M)) {
+                if (state.running) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = Space.S))
+                val status = when {
+                    state.error != null -> state.error
+                    state.searched == null -> context.getString(R.string.search_book_instruction)
+                    state.running -> context.getString(R.string.search_found, state.results.size)
+                    state.results.isEmpty() -> context.getString(R.string.search_no_match, state.searched)
+                    state.truncated -> context.getString(R.string.search_truncated, MAX_RESULTS)
+                    else -> context.getString(R.string.search_result_count, state.results.size)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                LazyColumn(Modifier.weight(1f)) {
-                    items(state.results) { locator ->
-                        SearchResultRow(locator, onClick = { onOpen(locator) })
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                Text(
+                    status.orEmpty(), fontSize = 13.sp,
+                    color = if (state.error != null) MaterialTheme.colorScheme.error else secondary,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LazyColumn(Modifier.weight(1f)) {
+                items(state.results) { locator ->
+                    SearchResultRow(locator, onClick = { onOpen(locator) })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }

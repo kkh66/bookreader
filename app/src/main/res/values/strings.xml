@@ -45,6 +45,13 @@
     <string name="reader_settings">阅读设置</string>
     <string name="brightness">亮度</string>
     <string name="brightness_auto">自动</string>
+    <string name="brightness_percent">亮度 %1$d%%</string>
+    <string name="brightness_extra_dim">极暗 %1$d%%</string>
+    <string name="brightness_hardware_hint">左滑过刻度进入软件极暗</string>
+    <string name="brightness_memory_light">浅色纸张</string>
+    <string name="brightness_memory_dark">深色纸张</string>
+    <string name="brightness_gesture">左侧滑动调亮度</string>
+    <string name="brightness_gesture_hint">阅读时在屏幕左侧上下滑动调节亮度</string>
     <string name="authentication_failed">认证失败，请检查用户名和密码</string>
     <string name="http_failed">请求失败: HTTP %1$s</string>
     <string name="local_network_permission_needed">连接超时。访问局域网书库需要“附近设备”权限，请在系统设置中为本应用开启</string>

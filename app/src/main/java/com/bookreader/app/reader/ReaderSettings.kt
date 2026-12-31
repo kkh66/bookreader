@@ -1,6 +1,6 @@
 package com.bookreader.app.reader
 
-import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,22 +23,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.bookreader.app.R
 import com.bookreader.app.data.BookFormat
 import com.bookreader.app.data.PageAnimation
@@ -58,6 +51,7 @@ internal data class ReaderSettingsState(
     val volumeKeyPaging: Boolean = false,
     val hideStatusBar: Boolean = false,
     val openLastOnLaunch: Boolean = false,
+    val brightnessGesture: Boolean = true,
 )
 
 /**
@@ -105,6 +99,7 @@ internal fun ReaderSettingsDialog(
     onVolumeKeyPagingChange: (Boolean) -> Unit,
     onHideStatusBarChange: (Boolean) -> Unit,
     onOpenLastOnLaunchChange: (Boolean) -> Unit,
+    onBrightnessGestureChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -112,8 +107,8 @@ internal fun ReaderSettingsDialog(
     ReaderSheet(context.getString(R.string.reader_settings), onDismiss, palette = palette, modifier = Modifier.heightIn(max = maxHeight)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.XL)) {
             ReadingBehaviorControls(
-                settings.pageAnimation, settings.volumeKeyPaging, settings.hideStatusBar, settings.openLastOnLaunch,
-                onPageAnimationChange, onVolumeKeyPagingChange, onHideStatusBarChange, onOpenLastOnLaunchChange,
+                settings.pageAnimation, settings.volumeKeyPaging, settings.hideStatusBar, settings.openLastOnLaunch, settings.brightnessGesture,
+                onPageAnimationChange, onVolumeKeyPagingChange, onHideStatusBarChange, onOpenLastOnLaunchChange, onBrightnessGestureChange,
             )
             Gap(Space.L)
         }
@@ -121,8 +116,8 @@ internal fun ReaderSettingsDialog(
 }
 
 /**
- * Bottom panel over the page, without dimming, so changes can be seen on the page as they apply:
- * drag handle pill + title with 完成 above [content]; a tap outside the panel closes it
+ * Bottom panel over the page inside the reader's own window (so it stays under the brightness veil, with no separate dialog window):
+ * drag handle pill + title with 完成 above [content]; a tap outside the panel or Back closes it
  */
 @Composable
 internal fun ReaderSheet(
@@ -137,65 +132,33 @@ internal fun ReaderSheet(
     val surfaceColor = palette?.chromeBackground ?: MaterialTheme.colorScheme.surfaceVariant
     val borderColor = palette?.chromeBorder ?: MaterialTheme.colorScheme.outlineVariant
     val titleColor = palette?.let { Color(it.pageText) } ?: MaterialTheme.colorScheme.onSurface
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0f) }
-        ReaderDialogBars(dark = palette?.isDark)
-        Box(
-            Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
-            contentAlignment = Alignment.BottomCenter,
+        Column(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().then(modifier)
+                .clip(sheetShape)
+                .background(surfaceColor)
+                .border(1.dp, borderColor, sheetShape)
+                // The panel takes its own taps so they don't close it
+                .clickable(interactionSource = null, indication = null) {}
+                .navigationBarsPadding(),
         ) {
-            Column(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth().then(modifier)
-                    .clip(sheetShape)
-                    .background(surfaceColor)
-                    .border(1.dp, borderColor, sheetShape)
-                    // The panel takes its own taps so they don't close it
-                    .clickable(interactionSource = null, indication = null) {}
-                    .navigationBarsPadding(),
+            Box(
+                Modifier.align(Alignment.CenterHorizontally).padding(top = Space.S)
+                    .size(width = 36.dp, height = 4.dp).clip(CircleShape)
+                    .background(titleColor.copy(alpha = 0.2f)),
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = Space.XL, end = Space.S, top = Space.XS),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.align(Alignment.CenterHorizontally).padding(top = Space.S)
-                        .size(width = 36.dp, height = 4.dp).clip(CircleShape)
-                        .background(titleColor.copy(alpha = 0.2f)),
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(start = Space.XL, end = Space.S, top = Space.XS),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text(context.getString(R.string.done)) }
-                }
-                content()
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(context.getString(R.string.done)) }
             }
-        }
-    }
-}
-
-/**
- * Called inside a reader dialog: the dialog window would otherwise draw the theme's status / navigation bar colors and the system's
- * contrast scrim at the screen edges, on a window the brightness veil doesn't cover, so they'd glow over a dimmed page.
- * Its bars go transparent like the reader's, keeping the reader's bar icon colors
- */
-@Composable
-internal fun ReaderDialogBars(dark: Boolean? = null) {
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val isDark = dark ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-    SideEffect {
-        @Suppress("DEPRECATION")
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !isDark
-            isAppearanceLightNavigationBars = !isDark
+            content()
         }
     }
 }

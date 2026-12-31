@@ -29,10 +29,12 @@ fun ReadingBehaviorControls(
     volumeKeyPaging: Boolean,
     hideStatusBar: Boolean,
     openLastOnLaunch: Boolean,
+    brightnessGesture: Boolean,
     onPageAnimationChange: (PageAnimation) -> Unit,
     onVolumeKeyPagingChange: (Boolean) -> Unit,
     onHideStatusBarChange: (Boolean) -> Unit,
     onOpenLastOnLaunchChange: (Boolean) -> Unit,
+    onBrightnessGestureChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     Column {
@@ -42,6 +44,7 @@ fun ReadingBehaviorControls(
                 PageAnimation.entries.forEach { ChoiceChip(context.getString(it.label), selected = it == pageAnimation) { onPageAnimationChange(it) } }
             }
         }
+        ToggleRow(brightnessGesture, context.getString(R.string.brightness_gesture), context.getString(R.string.brightness_gesture_hint), onBrightnessGestureChange)
         ToggleRow(volumeKeyPaging, context.getString(R.string.volume_key_paging), context.getString(R.string.volume_key_hint), onVolumeKeyPagingChange)
         ToggleRow(hideStatusBar, context.getString(R.string.hide_status_bar), context.getString(R.string.hide_status_bar_hint), onHideStatusBarChange)
         ToggleRow(openLastOnLaunch, context.getString(R.string.open_last_on_launch), context.getString(R.string.open_last_hint), onOpenLastOnLaunchChange)

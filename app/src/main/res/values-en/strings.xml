@@ -45,6 +45,13 @@
     <string name="reader_settings">Reading settings</string>
     <string name="brightness">Brightness</string>
     <string name="brightness_auto">Auto</string>
+    <string name="brightness_percent">Brightness %1$d%%</string>
+    <string name="brightness_extra_dim">Extra dim %1$d%%</string>
+    <string name="brightness_hardware_hint">Slide past the mark for extra dim</string>
+    <string name="brightness_memory_light">Light paper</string>
+    <string name="brightness_memory_dark">Dark paper</string>
+    <string name="brightness_gesture">Edge brightness gesture</string>
+    <string name="brightness_gesture_hint">Slide up or down on the left side while reading</string>
     <string name="authentication_failed">Authentication failed. Check your username and password</string>
     <string name="http_failed">Request failed: HTTP %1$s</string>
     <string name="local_network_permission_needed">Connection timed out. Libraries on your local network need the Nearby devices permission; allow it for this app in system settings</string>

@@ -1,6 +1,7 @@
 package com.bookreader.app.reader
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.RectF
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -27,6 +28,7 @@ import com.bookreader.app.data.UserFont
 import com.bookreader.app.data.bookmarkId
 import com.bookreader.app.data.decodeScaledBitmap
 import com.bookreader.app.ui.shelf.ShelfFormat
+import com.bookreader.app.ui.theme.isDark
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,11 +91,57 @@ class ReaderViewModel(
     val volumeKeyPaging = settings.volumeKeyPaging.state
     val hideStatusBar = settings.readerHideStatusBar.state
     val pageAnimation = settings.pageAnimation
-    val brightness = settings.readerBrightness
-    val brightnessSystem = settings.readerBrightnessSystem.state
+    val brightnessGesture = settings.brightnessGesture.state
     val readerPaper = settings.readerPaper
     val readerPaperFollowTheme = settings.readerPaperFollowTheme.state
     val coverPath: String? = books.find(bookId)?.let { books.cover(it)?.path }
+
+    /** System night mode as reported by the activity; combined with [themeMode] and paper settings */
+    private val _systemDark = MutableStateFlow(
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES,
+    )
+
+    fun setSystemDark(dark: Boolean) {
+        _systemDark.value = dark
+    }
+
+    /** Active paper theme after applying [readerPaperFollowTheme] against the app's light/dark mode */
+    internal val effectivePaper: StateFlow<ReaderPaper> = combine(
+        themeMode,
+        readerPaper,
+        readerPaperFollowTheme,
+        _systemDark,
+    ) { mode, paper, follow, sysDark ->
+        resolveReaderPaper(paper, follow, mode.isDark(sysDark))
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        resolveReaderPaper(readerPaper.value, readerPaperFollowTheme.value, themeMode.value.isDark(_systemDark.value)),
+    )
+
+    /** Brightness slider position (0..1) for the active light/dark paper group */
+    val brightness: StateFlow<Float> = combine(
+        effectivePaper,
+        settings.readerBrightness,
+        settings.readerBrightnessDark,
+    ) { paper, light, dark -> if (paper.isDark) dark else light }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            if (effectivePaper.value.isDark) settings.readerBrightnessDark.value else settings.readerBrightness.value,
+        )
+
+    /** Whether the active light/dark paper group follows system brightness */
+    val brightnessSystem: StateFlow<Boolean> = combine(
+        effectivePaper,
+        settings.readerBrightnessSystem.state,
+        settings.readerBrightnessDarkSystem.state,
+    ) { paper, light, dark -> if (paper.isDark) dark else light }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            if (effectivePaper.value.isDark) settings.readerBrightnessDarkSystem.state.value else settings.readerBrightnessSystem.state.value,
+        )
 
     /** Backlight and veil the reader window applies for the brightness setting */
     internal val screenBrightness: StateFlow<ScreenBrightness> = combine(brightness, brightnessSystem, ::screenBrightnessFor)
@@ -152,11 +200,10 @@ class ReaderViewModel(
     internal val settingsState: StateFlow<ReaderSettingsState> = combine(
         readingStyle,
         combine(book.map { it?.rightToLeft ?: false }, pageAnimation, ::Pair),
-        volumeKeyPaging,
-        hideStatusBar,
-        settings.openLastOnLaunch.state,
-    ) { style, (rightToLeft, animation), volumeKeys, hideStatus, openLast ->
-        ReaderSettingsState(style, rightToLeft, animation, volumeKeys, hideStatus, openLast)
+        combine(volumeKeyPaging, hideStatusBar, ::Pair),
+        combine(settings.openLastOnLaunch.state, brightnessGesture, ::Pair),
+    ) { style, (rightToLeft, animation), (volumeKeys, hideStatus), (openLast, gesture) ->
+        ReaderSettingsState(style, rightToLeft, animation, volumeKeys, hideStatus, openLast, gesture)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettingsState())
 
     /** What the menu over the page acts on: a text selection or a tapped highlight */
@@ -201,6 +248,11 @@ class ReaderViewModel(
     private val _galleryIndex = MutableStateFlow<Int?>(null)
     internal val galleryIndex = _galleryIndex.asStateFlow()
 
+    /** Whether a full-screen illustration viewer or gallery is open, hiding all system bars */
+    val fullScreenMedia: StateFlow<Boolean> = combine(_viewingImage, _galleryIndex) { image, gallery ->
+        image != null || gallery != null
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private val thumbnails = LruCache<String, ImageBitmap>(THUMBNAIL_CACHE)
 
     fun openGallery(index: Int) {
@@ -236,13 +288,25 @@ class ReaderViewModel(
 
     fun setOpenLastOnLaunch(on: Boolean) = settings.openLastOnLaunch.set(on)
 
-    /** Dragging the brightness slider takes over from the system brightness */
-    fun setBrightness(level: Float) {
-        settings.setReaderBrightness(level)
-        if (brightnessSystem.value) settings.readerBrightnessSystem.set(false)
+    fun setBrightnessGesture(on: Boolean) = settings.brightnessGesture.set(on)
+
+    /** Dragging the brightness slider or edge gesture takes over from system brightness for the current light/dark paper group */
+    fun setBrightness(level: Float, persist: Boolean = false) {
+        if (effectivePaper.value.isDark) {
+            settings.setReaderBrightnessDark(level, persist)
+            if (settings.readerBrightnessDarkSystem.state.value) settings.readerBrightnessDarkSystem.set(false)
+        } else {
+            settings.setReaderBrightness(level, persist)
+            if (settings.readerBrightnessSystem.state.value) settings.readerBrightnessSystem.set(false)
+        }
     }
 
-    fun setBrightnessSystem(on: Boolean) = settings.readerBrightnessSystem.set(on)
+    /** Persists the latest slider / edge-gesture brightness to disk once the gesture ends or the activity pauses */
+    fun persistBrightness() = settings.persistReaderBrightness()
+
+    fun setBrightnessSystem(on: Boolean) {
+        if (effectivePaper.value.isDark) settings.readerBrightnessDarkSystem.set(on) else settings.readerBrightnessSystem.set(on)
+    }
 
     /** Picks a reading paper theme; picking dark paper in light mode (or vice versa) stops following the app theme */
     fun setReaderPaper(paper: ReaderPaper, appDark: Boolean) {

@@ -9,8 +9,10 @@ class ReaderBrightnessTest {
     @Test
     fun backlightRunsFromLowestToFull() {
         assertEquals(1f, backlightFor(1f), 0.0001f)
-        assertEquals(0.01f, backlightFor(DIM_RANGE), 0.0001f)
-        assertEquals(0.01f, backlightFor(0f), 0.0001f)
+        assertEquals(MIN_BACKLIGHT, backlightFor(DIM_RANGE), 0.0001f)
+        assertEquals(MIN_BACKLIGHT, backlightFor(0f), 0.0001f)
+        // Cubic curve keeps the lower half fine-grained
+        assertTrue(backlightFor(0.5f) < 0.1f)
     }
 
     @Test
@@ -18,7 +20,7 @@ class ReaderBrightnessTest {
         assertEquals(0f, dimFor(1f), 0.0001f)
         assertEquals(0f, dimFor(DIM_RANGE), 0.0001f)
         assertTrue(dimFor(DIM_RANGE / 2) > 0f)
-        assertEquals(0.6f, dimFor(0f), 0.0001f)
+        assertEquals(MAX_DIM, dimFor(0f), 0.0001f)
     }
 
     @Test

@@ -90,6 +90,7 @@ fun ReadingStyleScreen(
     val volumeKeyPaging by viewModel.volumeKeyPaging.collectAsStateWithLifecycle()
     val hideStatusBar by viewModel.hideStatusBar.collectAsStateWithLifecycle()
     val openLastOnLaunch by viewModel.openLastOnLaunch.collectAsStateWithLifecycle()
+    val brightnessGesture by viewModel.brightnessGesture.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<UserFont?>(null) }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -139,9 +140,9 @@ fun ReadingStyleScreen(
                         1 -> SurfaceCard {
                             Column(Modifier.padding(horizontal = Space.L, vertical = Space.XS)) {
                                 ReadingBehaviorControls(
-                                    pageAnimation, volumeKeyPaging, hideStatusBar, openLastOnLaunch,
+                                    pageAnimation, volumeKeyPaging, hideStatusBar, openLastOnLaunch, brightnessGesture,
                                     viewModel::setPageAnimation, viewModel::setVolumeKeyPaging, viewModel::setHideStatusBar,
-                                    viewModel::setOpenLastOnLaunch,
+                                    viewModel::setOpenLastOnLaunch, viewModel::setBrightnessGesture,
                                 )
                             }
                         }
@@ -223,6 +224,7 @@ class ReadingStyleViewModel(
     val volumeKeyPaging = settings.volumeKeyPaging.state
     val hideStatusBar = settings.readerHideStatusBar.state
     val openLastOnLaunch = settings.openLastOnLaunch.state
+    val brightnessGesture = settings.brightnessGesture.state
 
     private val _importing = MutableStateFlow(false)
     val importing = _importing.asStateFlow()
@@ -239,6 +241,8 @@ class ReadingStyleViewModel(
     fun setHideStatusBar(on: Boolean) = settings.readerHideStatusBar.set(on)
 
     fun setOpenLastOnLaunch(on: Boolean) = settings.openLastOnLaunch.set(on)
+
+    fun setBrightnessGesture(on: Boolean) = settings.brightnessGesture.set(on)
 
     fun import(uri: Uri) {
         viewModelScope.launch {

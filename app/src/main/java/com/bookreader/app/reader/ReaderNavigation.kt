@@ -1,5 +1,6 @@
 package com.bookreader.app.reader
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -39,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -54,14 +54,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.bookreader.app.R
 import com.bookreader.app.data.Bookmark
 import com.bookreader.app.data.Highlight
@@ -137,32 +133,26 @@ internal fun ReaderNavigation(
         dismiss()
     }
 
-    Dialog(
-        onDismissRequest = close,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        // The dialog's built-in full-screen dimming doesn't follow the drawer animation, so it's turned off in favor of our own scrim
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0f) }
-        ReaderDialogBars()
-        val colors = MaterialTheme.colorScheme
-        val secondary = colors.onSurfaceVariant
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // ~78% width gives Chinese chapter titles room to breathe while leaving the dimmed page visible on the right
-            val panelWidth = minOf(maxWidth * 0.78f, 420.dp)
-            AnimatedVisibility(visibleState = shown, enter = EnterTransition.None, exit = ExitTransition.None) {
-                Box(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.fillMaxSize()
-                            .animateEnterExit(enter = fadeIn(), exit = fadeOut())
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .clickable(interactionSource = null, indication = null, onClick = close),
-                    )
-                    Surface(
-                        Modifier.fillMaxHeight().width(panelWidth)
-                            .animateEnterExit(enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }),
-                        color = colors.background,
-                    ) {
+    BackHandler(onBack = close)
+    val colors = MaterialTheme.colorScheme
+    val secondary = colors.onSurfaceVariant
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // ~78% width gives Chinese chapter titles room to breathe while leaving the dimmed page visible on the right
+        val panelWidth = minOf(maxWidth * 0.78f, 420.dp)
+        AnimatedVisibility(visibleState = shown, enter = EnterTransition.None, exit = ExitTransition.None) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .animateEnterExit(enter = fadeIn(), exit = fadeOut())
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(interactionSource = null, indication = null, onClick = close),
+                )
+                Surface(
+                    Modifier.fillMaxHeight().width(panelWidth)
+                        .animateEnterExit(enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it })
+                        .clickable(interactionSource = null, indication = null) {},
+                    color = colors.background,
+                ) {
                         Column(Modifier.systemBarsPadding()) {
                             // Book header: mini cover, title, author, and whole-book progress
                             Row(
@@ -337,7 +327,6 @@ internal fun ReaderNavigation(
             }
         }
     }
-}
 
 /** A highlight in the notes tab: color bar, marked text, note, chapter and position */
 @Composable
