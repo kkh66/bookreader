@@ -42,6 +42,7 @@ import com.bookreader.app.ui.components.Space
 import com.bookreader.app.ui.components.SurfaceCard
 import com.bookreader.app.ui.components.ToggleRow
 import com.bookreader.app.ui.theme.AppIcons
+import com.bookreader.app.ui.update.UpdateState
 import com.bookreader.app.ui.update.UpdateViewModel
 
 /**
@@ -62,6 +63,7 @@ fun MeScreen(
     val startupAnimation by viewModel.startupAnimation.collectAsStateWithLifecycle()
     val autoUpdateCheck by viewModel.autoUpdateCheck.collectAsStateWithLifecycle()
     val libraries by viewModel.libraries.collectAsStateWithLifecycle()
+    val updateState by updates.state.collectAsStateWithLifecycle()
     var choosingTheme by remember { mutableStateOf(false) }
     var choosingLanguage by remember { mutableStateOf(false) }
     val language = stringResource(R.string.language_code)
@@ -89,7 +91,8 @@ fun MeScreen(
                         SurfaceCard {
                             SettingRow(
                                 AppIcons.Info, context.getString(R.string.version), value = BuildConfig.VERSION_NAME,
-                                subtitle = stringResource(R.string.update_check), onClick = { updates.check(manual = true) }, showDivider = false,
+                                subtitle = stringResource(if (updateState is UpdateState.Checking) R.string.loading else R.string.update_check),
+                                onClick = { updates.check(manual = true) }, showDivider = false,
                             )
                         }
                     }

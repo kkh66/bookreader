@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.bookreader.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -31,9 +32,18 @@ class AppUpdater(private val client: OkHttpClient, private val context: Context)
     /** The newest release if it is newer than this build and has an APK for this phone; null when up to date */
     suspend fun check(): AppUpdate? = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(LATEST_URL).header("Accept", "application/vnd.github+json").build()
-        val release = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            json.decodeFromString<Release>(response.body!!.string())
+        val call = client.newCall(request)
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { if (it != null) call.cancel() }
+        val release = try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                json.decodeFromString<Release>(response.body!!.string())
+            }
+        } catch (e: Throwable) {
+            ensureActive()
+            throw e
+        } finally {
+            cancelHandle?.dispose()
         }
         val version = release.tag.removePrefix("v")
         if (!isNewer(version, BuildConfig.VERSION_NAME)) return@withContext null
@@ -43,33 +53,50 @@ class AppUpdater(private val client: OkHttpClient, private val context: Context)
         AppUpdate(version, asset.url, asset.size)
     }
 
-    /** Downloads the APK into the cache (replacing older downloads), reporting progress 0..1 */
-    suspend fun download(update: AppUpdate, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+    /** Downloads the APK into the cache (replacing older downloads), reporting bytes read and total size */
+    suspend fun download(update: AppUpdate, onProgress: (downloaded: Long, total: Long) -> Unit): File = withContext(Dispatchers.IO) {
         dir.deleteRecursively()
         dir.mkdirs()
         val file = File(dir, "BookReader-${update.version}.apk")
         val part = File(dir, file.name + ".part")
-        client.newCall(Request.Builder().url(update.apkUrl).build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body!!
-            val total = body.contentLength().takeIf { it > 0 } ?: update.size
-            body.byteStream().use { input ->
-                part.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var read = 0L
-                    while (true) {
-                        ensureActive() // Cancelled from the dialog
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        output.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+        val call = client.newCall(Request.Builder().url(update.apkUrl).build())
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { if (it != null) call.cancel() }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body!!
+                val total = body.contentLength().takeIf { it > 0 } ?: update.size
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var read = 0L
+                        var lastReportedAt = 0L
+                        while (true) {
+                            ensureActive() // Cancelled from the dialog
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            read += n
+                            val now = System.nanoTime()
+                            if (now - lastReportedAt >= PROGRESS_INTERVAL_NS || (total > 0 && read >= total)) {
+                                lastReportedAt = now
+                                onProgress(read, total)
+                            }
+                        }
+                        if (total > 0 && read != total) throw IOException("Incomplete download ($read / $total)")
+                        if (read > 0) onProgress(read, total)
                     }
                 }
             }
+            if (!part.renameTo(file)) throw IOException("Could not save the update")
+            file
+        } catch (e: Throwable) {
+            part.delete()
+            ensureActive()
+            throw e
+        } finally {
+            cancelHandle?.dispose()
         }
-        if (!part.renameTo(file)) throw IOException("Could not save the update")
-        file
     }
 
     /** Opens the system installer; Android asks once to allow installs from this app */
@@ -89,6 +116,7 @@ class AppUpdater(private val client: OkHttpClient, private val context: Context)
 
     companion object {
         private const val LATEST_URL = "https://api.github.com/repos/kkh66/bookreader/releases/latest"
+        private const val PROGRESS_INTERVAL_NS = 80_000_000L
 
         /** Compares dotted versions number by number: 0.4.10 > 0.4.9 */
         fun isNewer(remote: String, current: String): Boolean {
